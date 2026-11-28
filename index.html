@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planeco Lead Intake</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="app/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <small>Planeco · Lead intake</small>
+      <h1>From web form to <span>the right rep</span></h1>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" id="t-run" aria-selected="true">Run intake</button>
+      <button role="tab" id="t-build" aria-selected="false">How it's built</button>
+    </div>
+  </header>
+
+  <!-- TAB 1: run -->
+  <section id="v-run">
+    <div class="intake">
+      <div class="panel">
+        <h2>Upload lead events</h2>
+        <p class="muted">A CSV in the format of lead_events.csv. Everything runs in this browser; no data leaves your computer.</p>
+        <label class="drop" id="drop" tabindex="0">
+          <input type="file" id="file" accept=".csv,text/csv" hidden>
+          <b>Drop a CSV here</b>
+          <span class="muted">or click to choose a file</span>
+        </label>
+        <div class="row">
+          <button class="btn ghost" id="sample">Use the case file (648 events)</button>
+        </div>
+        <div class="file" id="fileinfo"></div>
+        <div class="err" id="err" hidden></div>
+
+        <h3>Memory between runs</h3>
+        <p class="muted small" id="memory"></p>
+        <div class="row">
+          <label class="check"><input type="checkbox" id="remember" checked> Build on earlier runs</label>
+          <button class="link" id="reset">Reset memory</button>
+        </div>
+
+        <details class="settings">
+          <summary>Settings</summary>
+          <label class="field">A lead counts as open for
+            <select id="opendays">
+              <option value="1">1 day</option><option value="3" selected>3 days</option><option value="5">5 days</option>
+              <option value="7">7 days</option><option value="none">ever (no release)</option>
+            </select>
+          </label>
+          <label class="field">Sales team CSV
+            <input type="file" id="teamfile" accept=".csv,text/csv">
+          </label>
+          <p class="muted small" id="teaminfo">Using data/sales_team.csv (6 reps).</p>
+        </details>
+      </div>
+
+      <div class="panel" id="result">
+        <div class="result-head">
+          <h2>Result</h2>
+          <div class="steps" id="steps"></div>
+        </div>
+        <div class="stats" id="stats"></div>
+        <div class="subtabs" role="tablist" id="subtabs">
+          <button aria-selected="true" data-v="crm">crm_import.csv</button>
+          <button aria-selected="false" data-v="rej">rejected.csv</button>
+          <button aria-selected="false" data-v="rep">Run report</button>
+          <button aria-selected="false" data-v="reps">Reps</button>
+        </div>
+        <div id="s-crm"><p class="muted small">Click a row to see why it got its score and rep.</p><div class="tbl" id="crm"></div><div id="trace"></div></div>
+        <div id="s-rej" hidden><div class="tbl" id="rej"></div></div>
+        <pre id="s-rep" class="report" hidden></pre>
+        <div id="s-reps" hidden></div>
+        <div class="row">
+          <button class="btn" id="dl-crm">Download crm_import.csv</button>
+          <button class="btn ghost" id="dl-rej">rejected.csv</button>
+          <button class="btn ghost" id="dl-rep">run_report.txt</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: scheme -->
+  <section id="v-build" hidden>
+    <div class="build">
+      <div class="panel site">
+        <svg class="crane" viewBox="0 0 140 130" aria-hidden="true">
+          <g class="crane-lines">
+            <path d="M100 128V8M8 12h126M100 8 70 12M100 28 76 12"/>
+            <path class="cable" d="M34 12v34"/>
+            <rect class="load" x="26" y="46" width="16" height="10"/>
+          </g>
+        </svg>
+        <div class="tower" id="tower"></div>
+        <div class="ground"></div>
+        <p class="legend">Built floor by floor, bottom to top. Click a floor to see its rules.</p>
+      </div>
+      <div class="panel detail" id="detail" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
+</div>
+<script type="module" src="app/app.js"></script>
+</body>
+</html>

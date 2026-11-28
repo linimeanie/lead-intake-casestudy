@@ -1,0 +1,148 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseCsv, toCsv } from '../src/csv.js';
+import { normPhone, normEmail, normService, normLanguage, validate, testReason, mergeSamePerson, foldEvents } from '../src/clean.js';
+import { parseTeam, nextSlot, route } from '../src/route.js';
+import { fit, predict, auc } from '../src/score.js';
+import { run, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
+import { lisbonParts, parseUtc } from '../src/time.js';
+
+const read = p => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+const model = JSON.parse(read('model/model.json'));
+const teamCsv = read('data/sales_team.csv');
+const team = parseTeam(parseCsv(teamCsv).rows);
+const HEADER = 'event_id,event_type,occurred_at_utc,source,external_id,first_name,last_name,email,phone,postcode,country,language,service,project_stage,message,utm_source,utm_campaign,gclid,fbclid,deletion_reason';
+const ev = (o) => ({ event_id: 'e' + Math.random().toString(36).slice(2), event_type: 'lead.created', occurred_at_utc: '2026-11-17T10:00:00Z',
+  source: 'web_form', external_id: 'x1', first_name: 'Anna', last_name: 'Koch', email: 'anna@mail.example', phone: '', postcode: '20095',
+  country: 'DE', language: 'de', service: 'structural', project_stage: 'planning', message: '', utm_source: 'google', utm_campaign: 'search_statik',
+  gclid: '', fbclid: '', deletion_reason: '', ...o });
+const csvOf = rows => toCsv(HEADER.split(','), rows);
+const go = (rows, state) => run({ eventsCsv: csvOf(rows), teamCsv, model, state, now: new Date('2026-11-28T12:00:00Z') });
+
+test('csv: quotes, commas, semicolon files and BOM', () => {
+  const a = parseCsv('﻿a,b\n"x, y","he said ""hi"""\n');
+  assert.deepEqual(a.rows[0], { a: 'x, y', b: 'he said "hi"' });
+  const b = parseCsv('A;B\r\n1;2\r\n');
+  assert.deepEqual(b.rows[0], { a: '1', b: '2' });
+});
+
+test('clean: phone, email, service and language normalisation', () => {
+  assert.equal(normPhone('+49 151 3664625'), '+491513664625');
+  assert.equal(normPhone('0151 3664625'), '+491513664625');
+  assert.equal(normPhone('0049 (151) 366-4625'), '+491513664625');
+  assert.equal(normPhone('123'), null);
+  assert.equal(normEmail('  MAX.WEBER@MAIL.EXAMPLE '), 'max.weber@mail.example');
+  assert.equal(normEmail('x@'), null);
+  assert.equal(normService('Statik'), 'structural');
+  assert.equal(normService('Brandschutz'), 'fire_safety');
+  assert.equal(normLanguage('Deutsch'), 'de');
+  assert.equal(normLanguage('klingon'), null);
+});
+
+test('clean: rejects junk with every reason, like the template', () => {
+  const { problems } = validate({ first_name: 'Felix', last_name: '', email: 'x@', phone: '', postcode: '123', language: 'de', service: 'unknown', project_stage: 'planning' });
+  assert.deepEqual(problems, ['missing last_name', 'invalid email']);
+  assert.equal(testReason({ first_name: 'Test', last_name: 'Test', email: 'test@test.de' }), 'test lead (name)');
+  assert.equal(testReason({ first_name: 'Anna', last_name: 'Koch', email: 'anna@test.de' }), 'test lead (email)');
+  assert.equal(testReason({ first_name: 'Anna', last_name: 'Koch', email: 'anna@mail.example', message: 'Brauche Statik' }), null);
+});
+
+test('clean: an invalid email is dropped, not fatal, when the phone works', () => {
+  const { lead, problems } = validate({ first_name: 'Anna', last_name: 'Koch', email: 'kein-email', phone: '01511234567', language: 'de', service: 'structural' });
+  assert.deepEqual(problems, []);
+  assert.equal(lead.email, '');
+  assert.equal(lead.phone, '+491511234567');
+});
+
+test('clean: updates fill in fields, repeated events are skipped', () => {
+  const c = ev({ event_id: 'a', external_id: 'x1' });
+  const u = { event_id: 'b', event_type: 'lead.updated', external_id: 'x1', occurred_at_utc: '2026-11-17T11:00:00Z', phone: '0151 1112223' };
+  const f = foldEvents([c, c, u]);
+  assert.equal(f.leads.length, 1);
+  assert.equal(f.leads[0].phone, '0151 1112223');
+  assert.equal(f.skipped.length, 1);
+  assert.match(f.skipped[0].reason, /repeated event/);
+});
+
+test('clean: same person by email or phone is merged into the earliest lead', () => {
+  const t = d => new Date(d);
+  const out = mergeSamePerson([
+    { external_id: 'b', email: 'a@x.de', phone: '', created_at: t('2026-11-18'), order: 1 },
+    { external_id: 'a', email: 'a@x.de', phone: '+491', created_at: t('2026-11-17'), order: 0 },
+    { external_id: 'c', email: '', phone: '+491', created_at: t('2026-11-19'), order: 2 },
+    { external_id: 'd', email: 'd@x.de', phone: '', created_at: t('2026-11-19'), order: 3 },
+  ]);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out.find(l => l.external_id === 'a').merged.sort(), ['b', 'c']);
+});
+
+test('route: partner leads always go to the partner manager', () => {
+  const r = route({ source: 'partner_api', language: 'pt', service: 'structural', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.1 }, team, () => 0, model);
+  assert.equal(r.owner, 'rep_06');
+  assert.match(r.reason, /partner manager/);
+});
+
+test('route: language + service must match; nobody fits -> rep_06 queue', () => {
+  const r = route({ source: 'web_form', language: 'pt', service: 'fire_safety', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.1 }, team, () => 0, model);
+  assert.equal(r.owner, 'rep_04'); // only Carla speaks pt
+  const q = route({ source: 'web_form', language: 'en', service: 'fire_safety', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.1 }, team, id => (id === 'rep_03' || id === 'rep_04' ? 99 : 0), model);
+  assert.equal(q.owner, 'rep_06');
+  assert.match(q.reason, /^queue/);
+});
+
+test('route: outside hours -> the eligible rep who starts next', () => {
+  // Saturday night: Monday 08:00 Carla starts first among structural + de reps.
+  const r = route({ source: 'web_form', language: 'de', service: 'structural', created_at: parseUtc('2026-11-21T22:10:00Z'), score: 0.1 }, team, () => 0, model);
+  assert.equal(r.owner, 'rep_04');
+  assert.equal(r.assigned_at, '2026-11-23 08:00');
+  assert.match(r.reason, /starts Mon 08:00/);
+});
+
+test('route: absences are respected', () => {
+  const moritz = team.find(t => t.id === 'rep_02');
+  const s = nextSlot(moritz, parseUtc('2026-11-23T10:00:00Z')); // absent 23..25
+  assert.equal(lisbonParts(s.at).text, '2026-11-26 09:00');
+});
+
+test('route: high score goes to the senior rep', () => {
+  const r = route({ source: 'web_form', language: 'de', service: 'building_permit', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.9 }, team, () => 0, model);
+  assert.ok(['rep_01', 'rep_02'].includes(r.owner));
+  assert.match(r.reason, /high score/);
+});
+
+test('score: model learns the obvious signal and ranks better than chance', () => {
+  const rows = [];
+  for (let i = 0; i < 400; i++) rows.push({ channel: 'a', project_stage: 'p', phone_given: i % 2 ? 'yes' : 'no', service: 's', language: 'de', won: i % 2 && i % 3 ? 1 : 0 });
+  const m = fit(rows, { iters: 800 });
+  assert.ok(predict(m, { ...rows[1] }) > predict(m, { ...rows[0] }));
+  assert.ok(model.check.test_auc > 0.65);
+  assert.equal(auc([0.1, 0.9], [0, 1]), 1);
+});
+
+test('output: exact template columns', () => {
+  assert.deepEqual(CRM_COLUMNS, read('data/crm_import_TEMPLATE.csv').split(/\r?\n/)[0].split(','));
+  assert.deepEqual(REJECTED_COLUMNS, read('data/rejected_TEMPLATE.csv').split(/\r?\n/)[0].split(','));
+});
+
+test('state: a rerun imports nothing twice, a later deletion removes the earlier lead', () => {
+  const first = go([ev({ event_id: 'a1', external_id: 'x1' }), ev({ event_id: 'a2', external_id: 'x2', email: 'b@mail.example', first_name: 'Ben' })]);
+  assert.equal(first.crm.length, 2);
+  const again = go([ev({ event_id: 'a1', external_id: 'x1' })], first.state);
+  assert.equal(again.crm.length, 0);
+  const samePerson = go([ev({ event_id: 'a9', external_id: 'x9', email: ' ANNA@mail.example ' })], first.state);
+  assert.equal(samePerson.crm.length, 0);
+  assert.match(samePerson.rejected[0].reason, /already in CRM as x1/);
+  const del = go([{ event_id: 'd1', event_type: 'lead.deletion_requested', external_id: 'x1', occurred_at_utc: '2026-11-20T10:00:00Z', deletion_reason: 'GDPR Art. 17 request' }], first.state);
+  assert.deepEqual(del.summary.crm_deletions.map(d => d.external_id), ['x1']);
+  assert.equal(del.state.leads.x1, undefined);
+  assert.match(del.report, /ACTION: delete these leads/);
+});
+
+test('full case file: every created event is accounted for', () => {
+  const r = run({ eventsCsv: read('data/lead_events.csv'), teamCsv, model, now: new Date('2026-11-28T12:00:00Z') });
+  const created = parseCsv(read('data/lead_events.csv')).rows.filter(x => x.event_type === 'lead.created').length;
+  assert.equal(r.crm.length + r.rejected.length + r.summary.merged, created);
+  assert.ok(r.crm.every(c => c.owner_rep_id && c.assignment_reason));
+  assert.ok(r.crm.filter(c => c.source === 'partner_api').every(c => c.owner_rep_id === 'rep_06'));
+});

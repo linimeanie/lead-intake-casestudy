@@ -1,0 +1,180 @@
+// The whole intake: Clean -> Score -> Route -> Output, with State carried
+// between runs. Pure function: no files, no network. The CLI and the web app
+// both call run().
+import { parseCsv, toCsv } from './csv.js';
+import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
+import { scoreLead } from './score.js';
+import { parseTeam, route } from './route.js';
+import { isoUtc, lisbonParts } from './time.js';
+
+export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
+  'country', 'language', 'service', 'project_stage', 'source', 'utm_source', 'utm_campaign', 'gclid', 'fbclid',
+  'owner_rep_id', 'assigned_at_lisbon', 'lead_score', 'expected_value_eur', 'assignment_reason', 'merged_external_ids'];
+export const REJECTED_COLUMNS = ['event_id', 'external_id', 'reason'];
+
+export const emptyState = () => ({ version: 1, runs: [], seen_events: [], people: {}, leads: {}, deleted: [] });
+
+// Open leads of a rep at time t. The data has no "lead closed" events, so by
+// default a lead counts as open for `openDays` days after it was assigned
+// (set openDays to null to count every lead as open forever).
+export const DEFAULT_OPEN_DAYS = 3;
+export function openCount(state, repId, t, openDays = DEFAULT_OPEN_DAYS) {
+  const from = openDays == null ? -Infinity : t.getTime() - openDays * 86400000;
+  let n = 0;
+  for (const l of Object.values(state.leads)) if (l.owner === repId && !l.merged_into && (l.at ?? 0) > from) n++;
+  return n;
+}
+
+export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new Date(), fileName = 'input.csv', openDays = DEFAULT_OPEN_DAYS }) {
+  state = JSON.parse(JSON.stringify(state || emptyState()));
+  const { header, rows } = parseCsv(eventsCsv);
+  const missing = ['event_type', 'external_id'].filter(c => !header.includes(c));
+  if (missing.length) throw new Error(`The file is missing the column(s): ${missing.join(', ')}. Expected the format of lead_events.csv.`);
+  const team = parseTeam(parseCsv(teamCsv).rows);
+
+  // ---- 1 Clean
+  const folded = foldEvents(rows, new Set(state.seen_events));
+  const rejected = folded.skipped.map(({ event_id, external_id, reason }) => ({ event_id, external_id, reason }));
+  const deletedNow = [], crmDeletions = [], crmUpdates = [];
+  const valid = [];
+  const deletedSet = new Set(state.deleted);
+  for (const raw of folded.leads) {
+    if (raw.deleted) {
+      if (raw.created) rejected.push({ event_id: raw.event_id, external_id: raw.external_id, reason: `deleted on request (${raw.deleted})` });
+      else if (state.leads[raw.external_id]) crmDeletions.push({ external_id: raw.external_id, reason: raw.deleted });
+      else deletedNow.push({ external_id: raw.external_id, reason: raw.deleted, note: 'not found' });
+      deletedSet.add(raw.external_id);
+      continue;
+    }
+    if (!raw.created) continue;
+    if (deletedSet.has(raw.external_id)) { rejected.push({ event_id: raw.event_id, external_id: raw.external_id, reason: 'deleted on request in an earlier run' }); continue; }
+    if (state.leads[raw.external_id]) { rejected.push({ event_id: raw.event_id, external_id: raw.external_id, reason: 'already in CRM (same external_id)' }); continue; }
+    const { lead, problems } = validate(raw);
+    if (problems.length) { rejected.push({ event_id: raw.event_id, external_id: raw.external_id, reason: problems.join('; ') }); continue; }
+    valid.push(lead);
+  }
+  // Updates for leads that were imported in an earlier run: report them for the CRM.
+  for (const u of folded.orphanUpdates) {
+    if (state.leads[u.external_id]) crmUpdates.push(u);
+  }
+  // CRM deletions: free up the owner's capacity and forget the person.
+  for (const d of crmDeletions) forget(state, d.external_id);
+
+  const people = mergeSamePerson(valid);
+  const imported = [];
+  for (const lead of people) {
+    const existing = personKeys(lead).map(k => state.people[k]).find(Boolean);
+    if (existing) {
+      rejected.push({ event_id: lead.event_id, external_id: lead.external_id, reason: `already in CRM as ${existing} (same person)` });
+      for (const m of lead.merged) rejected.push({ event_id: '', external_id: m, reason: `already in CRM as ${existing} (same person)` });
+      continue;
+    }
+    imported.push(lead);
+  }
+
+  // ---- 2 Score, 3 Route (in arrival order, so fairness follows time)
+  imported.sort((a, b) => a.created_at - b.created_at || a.order - b.order);
+  const crm = [];
+  for (const lead of imported) {
+    const s = scoreLead(model, lead);
+    lead.score = s.score;
+    const r = route(lead, team, id => openCount(state, id, lead.created_at, openDays), model);
+    crm.push({
+      external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),
+      first_name: lead.first_name, last_name: lead.last_name, email: lead.email, phone: lead.phone,
+      postcode: lead.postcode, country: lead.country, language: lead.language, service: lead.service,
+      project_stage: lead.project_stage, source: lead.source, utm_source: lead.utm_source, utm_campaign: lead.utm_campaign,
+      gclid: lead.gclid, fbclid: lead.fbclid, owner_rep_id: r.owner, assigned_at_lisbon: r.assigned_at,
+      lead_score: s.score.toFixed(2), expected_value_eur: s.expected, assignment_reason: r.reason,
+      merged_external_ids: lead.merged.join(';'),
+    });
+    // ---- 5 State
+    const keys = personKeys(lead);
+    for (const k of keys) state.people[k] = lead.external_id;
+    state.leads[lead.external_id] = { owner: r.owner, keys, at: lead.created_at.getTime() };
+    for (const m of lead.merged) state.leads[m] = { owner: r.owner, keys: [], merged_into: lead.external_id };
+  }
+  for (const id of folded.seenNow) if (!id.startsWith('row:')) state.seen_events.push(id);
+  state.deleted = [...deletedSet];
+
+  // ---- 4 Output
+  const summary = {
+    file: fileName, ran_at: lisbonParts(now).text, events: rows.length,
+    imported: crm.length, rejected: rejected.length,
+    merged: crm.reduce((s, r) => s + (r.merged_external_ids ? r.merged_external_ids.split(';').length : 0), 0),
+    deleted: rejected.filter(r => r.reason.startsWith('deleted')).length + crmDeletions.length,
+    queue: crm.filter(r => r.assignment_reason.startsWith('queue')).length,
+    updates_applied: folded.leads.reduce((s, l) => s + (l.updates || 0), 0),
+    expected_value: crm.reduce((s, r) => s + r.expected_value_eur, 0),
+    per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
+    open_days: openDays,
+    reasons: countReasons(rejected),
+    crm_deletions: crmDeletions, crm_updates: crmUpdates, unknown_deletions: deletedNow,
+  };
+  state.runs.push({ at: isoUtc(now), file: fileName, imported: crm.length, rejected: rejected.length });
+  return {
+    crm, rejected, summary, state,
+    crmCsv: toCsv(CRM_COLUMNS, crm),
+    rejectedCsv: toCsv(REJECTED_COLUMNS, rejected),
+    report: reportText(summary, state),
+  };
+}
+
+const lastLeadTime = (leads, now) => (leads.length ? leads[leads.length - 1].created_at : now);
+
+function forget(state, id) {
+  const l = state.leads[id];
+  if (!l) return;
+  for (const k of l.keys || []) if (state.people[k] === id) delete state.people[k];
+  delete state.leads[id];
+}
+
+function perRep(team, crm, openOf) {
+  return team.map(r => ({
+    id: r.id, name: r.name, max: r.max, open: openOf(r.id),
+    this_run: crm.filter(c => c.owner_rep_id === r.id).length,
+    queue: crm.filter(c => c.owner_rep_id === r.id && c.assignment_reason.startsWith('queue')).length,
+  }));
+}
+
+function countReasons(rejected) {
+  const c = {};
+  for (const r of rejected) for (const part of r.reason.split('; ')) {
+    const k = part.replace(/ as \S+/, '').replace(/\(.*\)/, '').trim();
+    c[k] = (c[k] || 0) + 1;
+  }
+  return Object.entries(c).sort((a, b) => b[1] - a[1]);
+}
+
+export function reportText(s, state) {
+  const L = [];
+  L.push(`Lead intake run, ${s.ran_at} Lisbon`);
+  L.push(`Input: ${s.file} (${s.events} events). Run number ${state.runs.length}.`);
+  L.push('');
+  L.push(`Imported ${s.imported} leads, rejected ${s.rejected}, merged ${s.merged} duplicates into existing leads, ${s.deleted} deleted on request, ${s.updates_applied} updates applied.`);
+  L.push(`Expected value of imported leads: EUR ${s.expected_value.toLocaleString('en-US')}.`);
+  L.push('');
+  L.push(`Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);
+  for (const r of s.per_rep) L.push(`  ${r.id} ${r.name.padEnd(10)} ${String(r.this_run).padStart(4)} / ${String(r.open).padStart(4)} / ${r.max}${r.open > r.max ? '  OVER CAPACITY' : ''}`);
+  if (s.queue) L.push(`  ${s.queue} leads went to rep_06 as "queue": nobody eligible had capacity or the right language/service.`);
+  L.push('');
+  L.push('Why leads were rejected:');
+  for (const [k, n] of s.reasons) L.push(`  ${String(n).padStart(4)}  ${k}`);
+  if (!s.reasons.length) L.push('  none');
+  if (s.crm_deletions.length) {
+    L.push('');
+    L.push('ACTION: delete these leads from the CRM (they were imported in an earlier run):');
+    for (const d of s.crm_deletions) L.push(`  ${d.external_id}  (${d.reason})`);
+  }
+  if (s.crm_updates.length) {
+    L.push('');
+    L.push('ACTION: update these leads in the CRM (imported earlier, changed now):');
+    for (const u of s.crm_updates) L.push(`  ${u.external_id}  ${Object.entries(u.fields).map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  }
+  if (s.unknown_deletions.length) {
+    L.push('');
+    L.push('Deletion requests for leads we have never seen (nothing to delete):');
+    for (const d of s.unknown_deletions) L.push(`  ${d.external_id}`);
+  }
+  return L.join('\n') + '\n';
+}

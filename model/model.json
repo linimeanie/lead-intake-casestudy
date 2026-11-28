@@ -1,0 +1,185 @@
+{
+  "columns": [
+    "channel=bing",
+    "channel=meta",
+    "channel=organic",
+    "channel=partner",
+    "project_stage=application_submitted",
+    "project_stage=idea",
+    "project_stage=rejected_needs_fix",
+    "phone_given=no",
+    "service=building_permit",
+    "service=change_of_use",
+    "service=fire_safety",
+    "language=en",
+    "language=pt"
+  ],
+  "baseline": {
+    "channel": "google",
+    "project_stage": "planning",
+    "phone_given": "yes",
+    "service": "structural",
+    "language": "de"
+  },
+  "intercept": -1.001,
+  "weights": [
+    -0.2193,
+    -0.7738,
+    -0.1921,
+    0.6292,
+    0.3532,
+    -1.1375,
+    0.8277,
+    -0.9642,
+    -0.266,
+    -0.3863,
+    0.0095,
+    0.0792,
+    0.4086
+  ],
+  "value_by_service": {
+    "building_permit": 5469,
+    "structural": 2691,
+    "fire_safety": 2452,
+    "change_of_use": 3794
+  },
+  "value_overall": 3719,
+  "base_rate": 0.18625,
+  "high_score": 0.28,
+  "check": {
+    "trained_on": 3200,
+    "test_auc": 0.751,
+    "test_size": 960
+  },
+  "win_rates": {
+    "channel": {
+      "google": {
+        "rate": 0.199,
+        "n": 1390
+      },
+      "meta": {
+        "rate": 0.108,
+        "n": 795
+      },
+      "organic": {
+        "rate": 0.172,
+        "n": 395
+      },
+      "partner": {
+        "rate": 0.32,
+        "n": 419
+      },
+      "bing": {
+        "rate": 0.159,
+        "n": 201
+      }
+    },
+    "project_stage": {
+      "application_submitted": {
+        "rate": 0.247,
+        "n": 477
+      },
+      "rejected_needs_fix": {
+        "rate": 0.346,
+        "n": 492
+      },
+      "idea": {
+        "rate": 0.071,
+        "n": 969
+      },
+      "planning": {
+        "rate": 0.189,
+        "n": 1262
+      }
+    },
+    "phone_given": {
+      "no": {
+        "rate": 0.101,
+        "n": 880
+      },
+      "yes": {
+        "rate": 0.219,
+        "n": 2320
+      }
+    },
+    "service": {
+      "change_of_use": {
+        "rate": 0.154,
+        "n": 687
+      },
+      "structural": {
+        "rate": 0.211,
+        "n": 1146
+      },
+      "building_permit": {
+        "rate": 0.174,
+        "n": 1055
+      },
+      "fire_safety": {
+        "rate": 0.205,
+        "n": 312
+      }
+    },
+    "language": {
+      "de": {
+        "rate": 0.184,
+        "n": 2831
+      },
+      "pt": {
+        "rate": 0.256,
+        "n": 90
+      },
+      "en": {
+        "rate": 0.19,
+        "n": 279
+      }
+    },
+    "weekend": {
+      "no": {
+        "rate": 0.186,
+        "n": 2515
+      },
+      "yes": {
+        "rate": 0.185,
+        "n": 685
+      }
+    }
+  },
+  "speed": [
+    {
+      "label": "within 15 min",
+      "rate": 0.257,
+      "n": 1087
+    },
+    {
+      "label": "16 to 60 min",
+      "rate": 0.179,
+      "n": 1237
+    },
+    {
+      "label": "1 to 4 hours",
+      "rate": 0.114,
+      "n": 713
+    },
+    {
+      "label": "over 4 hours",
+      "rate": 0.086,
+      "n": 163
+    }
+  ],
+  "odds": {
+    "channel=bing": 0.8,
+    "channel=meta": 0.46,
+    "channel=organic": 0.83,
+    "channel=partner": 1.88,
+    "project_stage=application_submitted": 1.42,
+    "project_stage=idea": 0.32,
+    "project_stage=rejected_needs_fix": 2.29,
+    "phone_given=no": 0.38,
+    "service=building_permit": 0.77,
+    "service=change_of_use": 0.68,
+    "service=fire_safety": 1.01,
+    "language=en": 1.08,
+    "language=pt": 1.5
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "planeco-lead-intake",
+  "version": "1.0.0",
+  "description": "Lead intake: clean, score and route lead events into a CRM import file.",
+  "type": "module",
+  "engines": { "node": ">=18" },
+  "bin": { "lead-intake": "bin/intake.js" },
+  "scripts": {
+    "start": "node bin/intake.js data/lead_events.csv output",
+    "train": "node bin/train.js",
+    "test": "node --test test/*.test.js",
+    "serve": "python3 -m http.server 8000"
+  },
+  "license": "MIT"
+}

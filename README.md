@@ -1,0 +1,97 @@
+# Planeco lead intake
+
+Reads a CSV of lead events, cleans it, scores each lead, assigns it to a sales rep and writes a file the CRM can import as it is.
+
+- **Live app:** https://linimeanie.github.io/planeco-lead-intake/ (upload a CSV, see and download the result; second tab explains every step)
+- **Command line:** one command, no dependencies beyond Node.js 18+
+
+```bash
+node bin/intake.js data/lead_events.csv output
+```
+
+This writes `output/crm_import.csv`, `output/rejected.csv`, `output/run_report.txt` and `output/state.json` (memory for the next run).
+
+Run it again later with a new file and the same output folder: people already imported are not imported again, and deletion requests for earlier leads are listed as actions for the CRM.
+
+| Option | Meaning |
+|---|---|
+| `--fresh` | ignore earlier runs, start with an empty CRM |
+| `--state <file>` | keep the memory somewhere else (default `<output>/state.json`) |
+| `--team <file>` | a different sales team CSV (default `data/sales_team.csv`) |
+| `--open-days <n\|none>` | how long a lead counts against a rep's capacity (default 3) |
+
+Other commands:
+
+```bash
+npm test          # 15 tests for the core logic (node --test, no installs)
+npm run train     # re-learn the score from data/historical_leads.csv -> model/model.json
+npm run serve     # open the web app locally on http://localhost:8000
+```
+
+## How it works
+
+The program is five steps. The web app and the CLI run the same code in `src/`.
+
+```
+            CSV of events
+                 |
+  1 Clean    fold created/updated/deleted per lead, normalise, validate, drop test leads, merge the same person
+  2 Score    win probability from historical leads, expected value in EUR
+  3 Route    five business rules -> owner_rep_id, assigned_at_lisbon, assignment_reason
+  4 Output   crm_import.csv, rejected.csv, run_report.txt
+  5 State    seen events, people in the CRM, owners -> used by the next run
+```
+
+### 1 Clean (`src/clean.js`)
+- Events are combined per `external_id` in delivery order. `lead.updated` overwrites only the fields it carries. `lead.deletion_requested` removes the lead.
+- The same `event_id` twice (in this file or an earlier run) is processed once.
+- Normalising: emails trimmed and lower-cased; phones to `+49…` (`0151…`, `0049…`, `+49 151 …` are the same); names in title case if typed in caps; languages and services mapped to codes (`Deutsch` → `de`, `Statik` → `structural`). CSVs with `;` and a BOM are read too.
+- Rejected (with every reason, written to `rejected.csv`): missing first or last name; no valid email and no valid phone; test leads (names like Test/asdf, emails like `test@…` or `@test.de`, messages like "test bitte ignorieren").
+- An invalid email is dropped, not fatal, if the phone works: the rep can still call.
+- Unknown service or language does not throw a real lead away; it is routed to the queue.
+- Same person: same normalised email or phone. The earliest lead stays, the others go into `merged_external_ids`, and empty fields are filled from them.
+
+### 2 Score (`src/score.js`)
+- Logistic regression on what we know at intake: project stage, channel, phone given, service, language. Trained on all 3,200 historical leads.
+- Check: trained on the oldest 70%, tested on the newest 30%: AUC 0.75.
+- `lead_score` = estimated win probability. `expected_value_eur` = score × average won contract for that service (building permit 5,469, change of use 3,794, structural 2,691, fire safety 2,452).
+- Not used: `minutes_to_first_contact` (only known after routing), weekend (no effect: 18.6% vs 18.5%), ad spend (cost, not lead quality).
+- High score = 0.28 or more, the top 20% of past leads.
+
+### 3 Route (`src/route.js`)
+1. `partner_api` leads always go to the partner manager (rep_06).
+2. The rep must speak the language and cover the service.
+3. Below max open leads and not absent.
+4. Times are in Lisbon. If an eligible rep is working now, they get it; otherwise the rep who starts first (Mon–Fri). `assigned_at_lisbon` is when that rep can start.
+5. Among the reps who can start first: high score → most senior; then lowest workload (open ÷ capacity).
+
+Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
+
+### 5 State (`src/pipeline.js`)
+`state.json` holds seen event ids, normalised email/phone of imported people, and owner + time of each lead. GDPR deletions keep only the id.
+
+## Assumptions
+- **Open leads:** the data has no "lead closed" events. A lead counts against a rep's capacity for 3 days after it arrives (`--open-days`). If leads stayed open forever, every rep would be full after about three days (about 40 leads arrive per day; the team holds 135), and 336 of 538 leads would go to the queue.
+- Reps work Monday to Friday; no public holidays.
+- Partner leads go to the partner manager even when she is at capacity ("always" in the brief). The report flags it.
+- Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
+
+## Result on the case file
+648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 34 to the queue.
+
+## Before production
+- Read events from the source and write to the CRM API instead of files; mark events as seen only after the CRM accepted them, so a crash means a retry, not a lost lead.
+- State in a database, one run at a time (lock), run every few minutes on a scheduler. Unique `external_id` in the CRM as a second safety net.
+- Use the CRM's real open/closed status for capacity; public holidays; absences from the HR calendar.
+- Retrain the score monthly and watch that it still ranks well; send the expected value to Google/Meta as the conversion value.
+- Alerts when the queue grows or a rep is over capacity; logs without personal data.
+
+## Files
+```
+bin/intake.js     CLI
+bin/train.js      learn the score -> model/model.json
+src/              core: csv, clean, score, route, pipeline, time
+index.html, app/  web app (static, runs the core in the browser)
+data/             case data
+test/             tests
+```
