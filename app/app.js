@@ -3,7 +3,10 @@ import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS, DEFAULT_OPEN_DAYS } fro
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
 import { featuresOf } from '../src/score.js';
-import { createScene } from './scene.js';
+import { createScene } from './scene.js?v=3';
+import { initTooltip } from './viz.js?v=3';
+import { renderResults } from './results.js?v=3';
+import { renderInsights, prepare } from './insights.js?v=3';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v1';
@@ -12,16 +15,22 @@ const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => (v * 100).toFixed(1) + '%';
 const eur = v => 'EUR ' + Math.round(v).toLocaleString('en-US');
 
-let model, teamCsv, defaultTeamCsv, memory = load(), last = memory.last || null, selected = null;
+let history, spend, model, teamCsv, defaultTeamCsv, memory = load(), last = memory.last || null, selected = null;
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last })); } catch { /* storage full or blocked: keep in memory only */ } }
 
 async function init() {
-  [model, defaultTeamCsv] = await Promise.all([
+  let histCsv, spendCsv;
+  [model, defaultTeamCsv, histCsv, spendCsv] = await Promise.all([
     fetch('model/model.json').then(r => r.json()),
     fetch('data/sales_team.csv').then(r => r.text()),
+    fetch('data/historical_leads.csv').then(r => r.text()),
+    fetch('data/ad_spend.csv').then(r => r.text()),
   ]);
+  history = prepare(parseCsv(histCsv).rows);
+  spend = parseCsv(spendCsv).rows;
+  initTooltip();
   teamCsv = defaultTeamCsv;
   bindUi();
   if (!last) await runSample(); else render();
@@ -49,7 +58,12 @@ function bindUi() {
   $('subtabs').onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     for (const x of $('subtabs').children) x.setAttribute('aria-selected', x === b);
-    for (const v of ['crm', 'rej', 'rep', 'reps']) $('s-' + v).hidden = v !== b.dataset.v;
+    for (const v of ['crm', 'rej', 'rep']) $('s-' + v).hidden = v !== b.dataset.v;
+  };
+  $('viz-switch').onclick = e => {
+    const b = e.target.closest('[data-viz]'); if (!b) return;
+    for (const x of $('viz-switch').children) x.setAttribute('aria-selected', x === b);
+    $('viz-who').hidden = b.dataset.viz !== 'who'; $('viz-learn').hidden = b.dataset.viz !== 'learn';
   };
   $('dl-crm').onclick = () => last && download('crm_import.csv', last.crmCsv, 'text/csv');
   $('dl-rej').onclick = () => last && download('rejected.csv', last.rejectedCsv, 'text/csv');
@@ -90,7 +104,8 @@ function render() {
   if (!last) {
     $('fileinfo').textContent = '';
     $('crm').innerHTML = '<div class="empty">Upload a file or use the case file to see the result.</div>';
-    $('rej').innerHTML = ''; $('s-rep').textContent = ''; $('s-reps').innerHTML = ''; $('trace').innerHTML = '';
+    $('rej').innerHTML = ''; $('s-rep').textContent = ''; $('trace').innerHTML = '';
+    renderViz();
     return;
   }
   const s = last.summary;
@@ -104,7 +119,7 @@ function render() {
   $('steps').onclick = e => { const b = e.target.closest('button'); if (b) { tab('build'); show(b.dataset.k); } };
   renderCrm(); renderRejected();
   $('s-rep').textContent = last.report;
-  renderReps();
+  renderViz();
 }
 
 const SHOW = ['external_id', 'first_name', 'last_name', 'language', 'service', 'project_stage', 'source', 'owner_rep_id', 'assigned_at_lisbon', 'lead_score', 'expected_value_eur', 'assignment_reason', 'merged_external_ids'];
@@ -149,10 +164,9 @@ function renderRejected() {
     `<tr>${REJECTED_COLUMNS.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-function renderReps() {
-  const max = Math.max(1, ...last.summary.per_rep.map(r => r.this_run));
-  $('s-reps').innerHTML = `<p class="muted small">Leads given in this run (orange = queue). Open now counts leads from the last ${last.summary.open_days ?? '∞'} days.</p><div class="reps">${last.summary.per_rep.map(r =>
-    `<div class="rep"><span>${r.id} ${esc(r.name)}</span><span class="tr"><i style="width:${(r.this_run - r.queue) / max * 100}%"></i><i class="q" style="width:${r.queue / max * 100}%"></i></span><span class="v">${r.this_run} · ${r.open}/${r.max}</span></div>`).join('')}</div>`;
+function renderViz() {
+  renderResults($('viz-who'), { last, team: parseTeam(parseCsv(teamCsv).rows), model });
+  renderInsights($('viz-learn'), { rows: history, model, spend });
 }
 
 function download(name, text, type) {

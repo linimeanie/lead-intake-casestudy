@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=2">
+<link rel="stylesheet" href="app/style.css?v=3">
 </head>
 <body>
 <div class="wrap">
@@ -70,12 +70,10 @@
           <button aria-selected="true" data-v="crm">crm_import.csv</button>
           <button aria-selected="false" data-v="rej">rejected.csv</button>
           <button aria-selected="false" data-v="rep">Run report</button>
-          <button aria-selected="false" data-v="reps">Reps</button>
         </div>
         <div id="s-crm"><p class="muted small">Click a row to see why it got its score and rep.</p><div class="tbl" id="crm"></div><div id="trace"></div></div>
         <div id="s-rej" hidden><div class="tbl" id="rej"></div></div>
         <pre id="s-rep" class="report" hidden></pre>
-        <div id="s-reps" hidden></div>
         <div class="row">
           <button class="btn" id="dl-crm">Download crm_import.csv</button>
           <button class="btn ghost" id="dl-rej">rejected.csv</button>
@@ -83,6 +81,15 @@
         </div>
       </div>
     </div>
+    <div class="viz-head">
+      <h2 class="viz-title">See the result</h2>
+      <div class="seg big" id="viz-switch" role="tablist">
+        <button data-viz="who" aria-selected="true">Who got which leads</button>
+        <button data-viz="learn" aria-selected="false">What the history taught us</button>
+      </div>
+    </div>
+    <div id="viz-who" class="stack-col"></div>
+    <div id="viz-learn" class="stack-col" hidden></div>
   </section>
 
   <!-- TAB 2: the tower -->
@@ -109,6 +116,6 @@
 
   <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
 </div>
-<script type="module" src="app/app.js?v=2"></script>
+<script type="module" src="app/app.js?v=3"></script>
 </body>
 </html>
