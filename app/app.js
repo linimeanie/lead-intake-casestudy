@@ -3,6 +3,7 @@ import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS, DEFAULT_OPEN_DAYS } fro
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
 import { featuresOf } from '../src/score.js';
+import { createScene } from './scene.js';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v1';
@@ -24,7 +25,6 @@ async function init() {
   teamCsv = defaultTeamCsv;
   bindUi();
   if (!last) await runSample(); else render();
-  buildTower();
 }
 
 function bindUi() {
@@ -164,32 +164,48 @@ function download(name, text, type) {
 
 function tab(t) {
   for (const x of ['run', 'build']) { $('v-' + x).hidden = x !== t; $('t-' + x).setAttribute('aria-selected', x === t); }
+  if (t === 'build') openTower(); else scene?.stop();
 }
 
-// ---------- Tab 2: the building ----------
+// ---------- Tab 2: the tower ----------
 const ORDER = ['state', 'clean', 'score', 'route', 'output'];
 const STEPS = {
-  state: { lvl: 'B', nm: 'State', sub: 'Memory between runs', eyebrow: 'Basement · kept between runs' },
-  clean: { lvl: '1', nm: 'Clean', sub: 'Validate, dedupe, filter junk', eyebrow: 'Floor 1 · clean data first' },
-  score: { lvl: '2', nm: 'Score', sub: 'Win chance and EUR', eyebrow: 'Floor 2 · what makes a good lead' },
-  route: { lvl: '3', nm: 'Route', sub: 'Right rep, with a reason', eyebrow: 'Floor 3 · who calls first' },
-  output: { lvl: 'R', nm: 'Output', sub: 'CRM file and report', eyebrow: 'Roof · ready to upload' },
+  state: { nm: 'State', sub: 'Memory between runs', eyebrow: 'Foundation · kept between runs', base: '#9aa3b5', light: '#c3cad8', dark: '#4b5266', kind: 'base', w: 72, h: 22 },
+  clean: { nm: 'Clean', sub: 'Validate, dedupe, filter junk', eyebrow: 'Floor 1 · clean data first', base: '#20a39e', light: '#5fd0c9', dark: '#11615e', w: 60, h: 24 },
+  score: { nm: 'Score', sub: 'Win chance and EUR', eyebrow: 'Floor 2 · what makes a good lead', base: '#f2b632', light: '#ffd877', dark: '#94661a', w: 60, h: 24 },
+  route: { nm: 'Route', sub: 'Right rep, with a reason', eyebrow: 'Floor 3 · who calls first', base: '#ff6b4a', light: '#ff9d86', dark: '#a03520', w: 60, h: 24 },
+  output: { nm: 'Output', sub: 'CRM file and report', eyebrow: 'Roof · ready to upload', base: '#6a7fe0', light: '#9cacf2', dark: '#33408f', kind: 'roof', w: 60, h: 20 },
 };
-let current = 'clean';
+let current = null, scene = null, sceneStarted = false;
 
-function buildTower() {
-  const t = $('tower'); t.innerHTML = '';
-  ORDER.forEach((k, i) => {
-    const s = STEPS[k], b = document.createElement('button');
-    b.className = 'floor' + (k === 'state' ? ' base' : ''); b.id = 'f-' + k; b.style.animationDelay = i * 0.22 + 's';
-    b.innerHTML = `<span class="lvl">${s.lvl}</span><span><span class="nm">${s.nm}</span><span class="sub">${s.sub}</span><span class="cnt">${liveCount(k)}</span></span><span class="win">${k === 'state' ? '' : '<i></i><i></i><i></i>'}</span>`;
-    b.onclick = () => show(k);
-    t.appendChild(b);
+function setupScene() {
+  scene = createScene({
+    canvas: $('scene'), overlay: $('overlay'),
+    floors: ORDER.map(k => ({ key: k, label: STEPS[k].nm, ...STEPS[k] })),
+    onSelect: k => show(k),
+    onLanded: (k, done) => { show(k); hud(); if (done) $('drop-btn').disabled = true; },
   });
-  const roof = document.createElement('div'); roof.className = 'roof'; roof.style.animationDelay = ORDER.length * 0.22 + 's'; t.appendChild(roof);
-  show(current);
+  $('drop-btn').onclick = e => { e.stopPropagation(); scene.drop(); };
+  $('rebuild').onclick = e => { e.stopPropagation(); scene.reset({ autoBuild: false }); $('drop-btn').disabled = false; current = null; hint(); hud(); };
+  hint(); hud();
 }
-function rebuildTower() { buildTower(); }
+
+function openTower() {
+  if (!scene) setupScene();
+  scene.start();
+  if (!sceneStarted) { sceneStarted = true; scene.reset({ autoBuild: true }); }
+}
+
+function hud() {
+  $('hud-floor').textContent = `Floor ${scene ? scene.count : 0}/${ORDER.length}`;
+  $('hud-coins').innerHTML = last ? `<i></i>${last.summary.imported} leads` : '';
+}
+
+function hint() {
+  $('detail').innerHTML = `<div class="hint"><b>Build the pipeline</b><p class="muted">Tap the sky or press Drop. Each floor is one step; click a floor to read its rules.</p></div>`;
+}
+
+function rebuildTower() { hud(); if (current) show(current); }
 
 function liveCount(k) {
   if (!last) return '';
@@ -197,17 +213,17 @@ function liveCount(k) {
   return {
     state: `${known(memory.state)} leads remembered`,
     clean: `${s.events} events → ${s.imported} leads, ${s.rejected} rejected`,
-    score: `avg score ${(last.crm.reduce((a, r) => a + +r.lead_score, 0) / (last.crm.length || 1)).toFixed(2)}`,
-    route: `${s.queue} queue, ${last.crm.filter(r => r.source === 'partner_api').length} partner`,
+    score: `average score ${(last.crm.reduce((a, r) => a + +r.lead_score, 0) / (last.crm.length || 1)).toFixed(2)}`,
+    route: `${s.queue} to the queue, ${last.crm.filter(r => r.source === 'partner_api').length} partner leads`,
     output: `${s.imported} rows ready`,
   }[k];
 }
 
 function show(k) {
   current = k;
-  document.querySelectorAll('.floor').forEach(f => f.classList.toggle('on', f.id === 'f-' + k));
+  scene?.select(k);
   const s = STEPS[k];
-  $('detail').innerHTML = `<div class="eyebrow">${s.eyebrow}</div><h2>${s.nm}</h2>${DETAIL[k]()}`;
+  $('detail').innerHTML = `<div class="eyebrow">${s.eyebrow}</div><h2><span class="badge" style="background:${s.base}"></span>${s.nm}</h2>${last ? `<p class="muted small">${liveCount(k)}</p>` : ''}${DETAIL[k]()}`;
 }
 
 const LABELS = { 'phone_given=no': 'no phone', 'channel=meta': 'Meta', 'channel=partner': 'partner', 'channel=bing': 'Bing', 'channel=organic': 'organic',
@@ -270,7 +286,7 @@ const DETAIL = {
       ['Score', 'the estimated chance this lead becomes a contract (0 to 1).'],
       ['Expected value', `score × average won contract for that service: ${Object.entries(model.value_by_service).map(([k, v]) => `${k.replace(/_/g, ' ')} ${eur(v)}`).join(', ')}.`],
       ['High score', `${model.high_score} or more. That is the top 20% of past leads; they go to the most senior rep available.`],
-      ['How good is it?', `trained on the older 70%, tested on the newest 30%: AUC ${model.check.test_auc} (0.5 is a coin flip, 1 is perfect). It ranks leads well; it does not predict any single lead with certainty.`],
+      ['How good is it', `trained on the older 70%, tested on the newest 30%: AUC ${model.check.test_auc} (0.5 is a coin flip, 1 is perfect). It ranks leads well; it does not predict any single lead with certainty.`],
     ])}
     <h3>Speed of first contact</h3>${bars(model.speed.map(s => [s.label, s.rate, s.label === 'within 15 min']), 0.4)}
     <p class="muted small" style="margin-top:8px">Not in the score: we only know it after routing. It is the main reason routing must be fast and respect working hours.</p>

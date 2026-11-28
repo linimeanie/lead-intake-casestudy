@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="app/style.css">
 </head>
 <body>
@@ -85,20 +85,23 @@
     </div>
   </section>
 
-  <!-- TAB 2: scheme -->
+  <!-- TAB 2: the tower -->
   <section id="v-build" hidden>
     <div class="build">
       <div class="panel site">
-        <svg class="crane" viewBox="0 0 140 130" aria-hidden="true">
-          <g class="crane-lines">
-            <path d="M100 128V8M8 12h126M100 8 70 12M100 28 76 12"/>
-            <path class="cable" d="M34 12v34"/>
-            <rect class="load" x="26" y="46" width="16" height="10"/>
-          </g>
-        </svg>
-        <div class="tower" id="tower"></div>
-        <div class="ground"></div>
-        <p class="legend">Built floor by floor, bottom to top. Click a floor to see its rules.</p>
+        <div class="hud">
+          <span class="hud-floor" id="hud-floor">Floor 0/5</span>
+          <span class="hud-coins" id="hud-coins"></span>
+        </div>
+        <div class="stage" id="stage" title="Tap the sky to drop the next floor">
+          <canvas id="scene" aria-label="A crane stacks the five steps of the pipeline into a tower"></canvas>
+          <div class="overlay" id="overlay"></div>
+        </div>
+        <div class="row center">
+          <button class="btn" id="drop-btn">Drop next floor</button>
+          <button class="btn ghost" id="rebuild">Build again</button>
+        </div>
+        <p class="legend">Tap the sky or press Drop to stack the next step. Click any floor for its rules.</p>
       </div>
       <div class="panel detail" id="detail" aria-live="polite"></div>
     </div>
