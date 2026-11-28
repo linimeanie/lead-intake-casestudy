@@ -2,7 +2,7 @@
 
 Reads a CSV of lead events, cleans it, scores each lead, assigns it to a sales rep and writes a file the CRM can import as it is.
 
-- **Live app:** https://linimeanie.github.io/planeco-lead-intake/ (upload a CSV, see and download the result; second tab explains every step)
+- **Live app:** https://linimeanie.github.io/lead-intake-casestudy/ (upload a CSV, see and download the result; second tab explains every step)
 - **Command line:** one command, no dependencies beyond Node.js 18+
 
 ```bash
