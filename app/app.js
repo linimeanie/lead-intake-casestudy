@@ -2,7 +2,7 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS, DEFAULT_OPEN_DAYS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=6';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=7';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v2';
@@ -123,39 +123,47 @@ function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textCo
 // Left panel: what happens in each step and why. Counts live on the scheme.
 const STEP_TEXT = [
   () => ({
-    lead: 'Every row of the uploaded file becomes one dot: new leads, updates and deletion requests, from web forms, chat and the partner API.',
-    why: ['Rows come in delivery order and in any state: messy, repeated or fake.', 'Next, we clean them.'],
+    lead: 'Every row of the uploaded file is one grey dot: new leads, updates and deletion requests, from web forms, chat and the partner API.',
+    why: ['Rows come in delivery order and in any state: repeated, messy or fake.', 'Each step does one thing. Any dot that drops out moves to a grey heap on the side and stays there.'],
   }),
   () => ({
-    lead: 'Rows that are not real, new leads drop out to the sides. Duplicates and updates join the lead they belong to.',
-    why: ['<b>Repeated event:</b> the same event_id again is processed once.', '<b>Same person:</b> same email or phone, even typed differently, is merged into the first lead.',
-      '<b>Update:</b> fills in only the fields it carries, often a phone number added later.', '<b>Deletion request:</b> the lead is removed (GDPR); only its id is kept.',
-      '<b>Rejected:</b> no name, no way to contact them, or a test lead such as "Test Test" or test@….', '<b>Tidied:</b> emails lower-cased, phones to +49…, languages and services to codes.'],
+    lead: 'Repeated events drop out.',
+    why: ['The same event_id twice (in this file or an earlier run) is processed once.', 'The source sometimes sends an event again; without this, a lead would be imported twice.'],
   }),
   () => ({
-    lead: 'Each lead gets a win chance, learned from 3,200 past leads. The floors rise with the chance; the top floor goes to senior reps first.',
+    lead: 'Rows we cannot use drop out.',
+    why: ['<b>Missing name:</b> no first or last name.', '<b>No way to contact:</b> no valid email and no valid phone. A bad email alone is fine if the phone works.',
+      '<b>Test lead:</b> names like "Test Test", emails like test@…, messages like "bitte ignorieren".', 'Every dropped row is written to rejected.csv with its reason.'],
+  }),
+  () => ({
+    lead: 'Rows that belong to another lead join it. What is left are the real leads, now in colour.',
+    why: ['<b>Update:</b> fills in only the fields it carries, often a phone added later.', '<b>Same person:</b> same email or phone, even typed differently, merges into the first lead.',
+      '<b>Deletion request:</b> the lead is removed (GDPR); only its id is kept.', 'Tidied on the way: emails lower-cased, phones to +49…, languages and services to codes.'],
+  }),
+  () => ({
+    lead: 'Each lead gets a win chance, learned from 3,200 past leads. Nobody drops out here: the score only decides which rep gets the lead.',
     why: [`<b>Project stage</b> matters most: rejected application ${pct(model.win_rates.project_stage.rejected_needs_fix.rate)} won vs just an idea ${pct(model.win_rates.project_stage.idea.rate)}.`,
-      `<b>Channel:</b> partner ${pct(model.win_rates.channel.partner.rate)} vs Meta ${pct(model.win_rates.channel.meta.rate)}.`,
-      `<b>Phone given:</b> ${pct(model.win_rates.phone_given.yes.rate)} vs ${pct(model.win_rates.phone_given.no.rate)}.`,
-      `<b>No effect:</b> weekend (${pct(model.win_rates.weekend.yes.rate)} vs ${pct(model.win_rates.weekend.no.rate)}).`,
-      'Expected value = win chance × average won contract for the service.', `Tested on the newest 30% of past leads: AUC ${model.check.test_auc}.`],
+      `<b>Channel:</b> partner ${pct(model.win_rates.channel.partner.rate)} vs Meta ${pct(model.win_rates.channel.meta.rate)}. <b>Phone given:</b> ${pct(model.win_rates.phone_given.yes.rate)} vs ${pct(model.win_rates.phone_given.no.rate)}.`,
+      `<b>Hot</b> = ${Math.round(model.high_score * 100)}% chance or more, the top fifth of past leads. Hot leads go to senior reps first.`,
+      `Scored before routing because the last routing rule needs it. Tested on the newest 30% of past leads: AUC ${model.check.test_auc}.`],
   }),
   () => ({
-    lead: 'Rule 1: the rep must speak the lead\'s language and cover the service.',
-    why: [['de', 'German'], ['en', 'English'], ['pt', 'Portuguese']].map(([k, nm]) => { const who = flowData.team.filter(t => t.languages.includes(k)).map(t => t.name); return `<b>${nm}:</b> ${who.length === flowData.team.length ? 'every rep' : who.length === 1 ? 'only ' + who[0] : who.join(', ')}.`; }),
+    lead: 'Rule 1: partner leads always go to the partner manager, Caro.',
+    why: ['They come through the partner API and are the warmest leads.', 'Caro is kept out of the normal pool, so she has room for partners and the queue.'],
   }),
   () => ({
-    lead: 'Rules 2 to 5 decide who can take the lead, and when.',
-    why: ['<b>Partner</b> leads always go to the partner manager, Caro.', '<b>Working hours</b> are in Lisbon. After hours or at the weekend, the lead goes to the eligible rep who starts first.',
-      '<b>Absent</b> reps and reps at capacity are skipped.', '<b>Nobody eligible:</b> the sales lead (rep_06) gets it as "queue", so no lead is lost.'],
-  }),
-  (s, sum) => ({
-    lead: 'Every lead lands with one rep. Best leads go to the most senior rep available; the rest to whoever has the lowest workload.',
-    why: [`<b>Capacity:</b> a lead counts as open for ${sum.open_days == null ? 'ever' : sum.open_days + ' days'}; when a rep is full, the next one gets it.`,
-      '<b>Caro</b> is kept for partner leads and the queue.', 'The reason for each lead is written into assignment_reason.'],
+    lead: 'Rules 2 and 3: the rep must speak the language, cover the service, be present and have room.',
+    why: [...[['de', 'German'], ['en', 'English'], ['pt', 'Portuguese']].map(([k, nm]) => { const who = flowData.team.filter(t => t.languages.includes(k) && !t.partner).map(t => t.name); return `<b>${nm}:</b> ${who.length === 1 ? 'only ' + who[0] : who.join(', ')}.`; }),
+      `<b>Room:</b> a lead counts as open for ${last.summary.open_days == null ? 'ever' : last.summary.open_days + ' days'}; a rep at max open leads is skipped.`,
+      '<b>Nobody fits:</b> the lead goes to Caro as "queue", so no lead is lost.'],
   }),
   () => ({
-    lead: 'The same crowd, now one file in the exact CRM template format.',
+    lead: 'Rules 4 and 5: every lead lands with one rep.',
+    why: ['<b>Time:</b> working hours are in Lisbon. A rep working now gets it; after hours, the one who starts first.', '<b>Hot leads</b> go to the most senior rep who can take them; the rest to the lowest workload.',
+      'The reason for each lead is written into assignment_reason.'],
+  }),
+  () => ({
+    lead: 'The same leads, now one file in the exact CRM template format.',
     why: ['<b>rejected.csv:</b> every row that dropped out, with the reason.', '<b>run_report.txt:</b> leads per rep and actions for the CRM.', 'The next file is checked against this run, so nobody is imported twice.'],
     extra: `<button class="btn" onclick="document.getElementById('dl-crm').click()">Download crm_import.csv</button>`,
   }),

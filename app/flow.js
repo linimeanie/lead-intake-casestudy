@@ -3,14 +3,21 @@
 // split by language, by partner/time, and finally land with a rep.
 import { parseCsv } from '../src/csv.js';
 
-export const STEP_NAMES = ['Arrive', 'Clean', 'Score', 'Language', 'Partner & time', 'Reps', 'Ready'];
+export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Score', 'Partner', 'Language', 'Reps', 'Ready'];
 
+// Every pile a dot can drop into, the step it leaves at, and where it lands
+// (fractions of the stage). Piles that share a spot are drawn as one heap.
 const BINS = [
-  ['repeat', 'Repeated events'],
-  ['junk', 'Junk, test, invalid'],
-  ['deleted', 'Deleted on request'],
-  ['known', 'Already in CRM'],
+  ['repeat', 'Repeated event', 1, [0.1, 0.22]],
+  ['noname', 'Missing name', 2, [0.1, 0.52]],
+  ['test', 'Test lead', 2, [0.1, 0.8]],
+  ['nocontact', 'No way to contact', 2, [0.1, 0.8]],
+  ['junk', 'Other invalid', 2, [0.1, 0.8]],
+  ['merge', 'Joined its lead', 3, [0.9, 0.22]],
+  ['deleted', 'Deleted on request', 3, [0.9, 0.52]],
+  ['known', 'Already in CRM', 3, [0.9, 0.8]],
 ];
+const junkKind = why => why.startsWith('test') ? 'test' : /missing (first|last)_name/.test(why) ? 'noname' : /no email or phone|invalid/.test(why) ? 'nocontact' : 'junk';
 
 export function categoryOf(r) {
   const a = r.assignment_reason;
@@ -54,7 +61,7 @@ export function buildFlow(eventsCsv, result, team, model) {
       if (mergedInto.has(ext)) { d.fate = 'merge'; d.host = mergedInto.get(ext); d.reason = 'same person, merged'; return d; }
       const why = rejByExt.get(ext) || 'rejected';
       d.reason = why;
-      d.fate = why.startsWith('deleted') ? 'deleted' : why.startsWith('already in CRM') ? 'known' : 'junk';
+      d.fate = why.startsWith('deleted') ? 'deleted' : why.startsWith('already in CRM') ? 'known' : junkKind(why);
       return d;
     }
     d.reason = 'unknown event type';
@@ -88,13 +95,12 @@ export function buildFlow(eventsCsv, result, team, model) {
 
 // Playful palette, one colour per segment. Grey only for dots that drop out.
 export const PALETTE = {
-  light: { sky: '#4cc9f0', coral: '#ff6b6b', mint: '#2ec4b6', sun: '#ffbe0b', violet: '#8b5cf6', pink: '#f15bb5', lime: '#80c442', ocean: '#3a86ff',
-    out: '#b8bfcc', outText: '#8a93a6', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a' },
-  dark: { sky: '#5fd4f7', coral: '#ff8080', mint: '#3fe0cf', sun: '#ffc93c', violet: '#a78bfa', pink: '#f57ac6', lime: '#9be05c', ocean: '#5f9dff',
-    out: '#4a5270', outText: '#8f98b8', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22' },
+  light: { sky: '#4cc9f0', coral: '#ff6b6b', mint: '#2ec4b6', sun: '#ffbe0b', violet: '#8b5cf6', pink: '#f15bb5', lime: '#80c442', ocean: '#3a86ff', raw: '#8a93a6',
+    out: '#c9ced9', outText: '#8a93a6', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a' },
+  dark: { sky: '#5fd4f7', coral: '#ff8080', mint: '#3fe0cf', sun: '#ffc93c', violet: '#a78bfa', pink: '#f57ac6', lime: '#9be05c', ocean: '#5f9dff', raw: '#8f98b8',
+    out: '#3e4664', outText: '#8f98b8', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22' },
 };
 const REP_COLORS = ['ocean', 'coral', 'mint', 'violet', 'lime', 'pink'];
-const OUT_SPOTS = { repeat: [0.06, 0.22], junk: [0.06, 0.8], deleted: [0.94, 0.22], known: [0.94, 0.8] };
 
 export function createFlow({ canvas, tooltip }) {
   const ctx = canvas.getContext('2d');
@@ -113,12 +119,13 @@ export function createFlow({ canvas, tooltip }) {
   }
 
   // Sunflower disc: organic, evenly filled cluster around (cx, cy).
-  function cluster(dots, cx, cy, spread = 1) {
-    const gap = R * 2.5 * spread;
+  // `chaos` scatters the dots so a cluster looks like a loose crowd.
+  function cluster(dots, cx, cy, spread = 1, chaos = 1) {
+    const gap = R * 2.6 * spread;
     dots.forEach((d, k) => {
-      const r = gap * 0.56 * Math.sqrt(k + 0.5), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.5;
-      d.tx = cx + Math.cos(a) * r * 1.12 + (hash(d.i + 9) - 0.5) * gap * 0.5;
-      d.ty = cy + Math.sin(a) * r * 0.92 + (hash(d.i + 5) - 0.5) * gap * 0.5;
+      const r = gap * 0.56 * Math.sqrt(k + 0.5) * (0.85 + hash(d.i + 11) * 0.3), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.9 * chaos;
+      d.tx = cx + Math.cos(a) * r * 1.15 + (hash(d.i + 9) - 0.5) * gap * 1.1 * chaos;
+      d.ty = cy + Math.sin(a) * r * 0.9 + (hash(d.i + 5) - 0.5) * gap * 1.1 * chaos;
       d.ta = 1;
     });
     return gap * 0.56 * Math.sqrt(dots.length + 0.5) * 0.92; // vertical radius
@@ -134,82 +141,99 @@ export function createFlow({ canvas, tooltip }) {
     labels = [];
     const { dots, leads, team, model, stats } = flow;
     const narrow = H > W;
-    const out = dots.filter(d => !['lead', 'merge'].includes(d.fate));
-    const merges = dots.filter(d => d.fate === 'merge');
-    for (const d of dots) { d.delay = instant ? 0 : hash(d.i + 3) * 0.6; }
+    for (const d of dots) d.delay = instant ? 0 : hash(d.i + 3) * 0.6;
     const X = f => f * W, Y = f => f * H;
+    const cx = X(0.5), cy = Y(narrow ? 0.5 : 0.55);
+    const binOf = d => BINS.find(b => b[0] === d.fate);
 
-    if (s === 0) {
-      // Everything arrives as one mixed, buzzing crowd.
-      cluster(dots, X(0.5), Y(0.53), 1.25);
-      for (const d of dots) d.color = ['sky', 'coral', 'mint', 'sun', 'violet', 'pink'][Math.floor(hash(d.i + 1) * 6)];
-      labels.push({ x: X(0.5), y: Y(0.07), text: `${stats.events} rows arrived`, color: c.ink, size: 17, bold: true });
-      return finish(instant);
+    // Dropouts: once a dot leaves, it stays in its grey heap on the side.
+    if (s > 0) {
+      const spots = new Map();
+      for (const [k, name, at, pos] of BINS) {
+        if (at > s) continue;
+        const ds = dots.filter(d => d.fate === k);
+        if (!ds.length) continue;
+        const key = pos.join();
+        if (!spots.has(key)) spots.set(key, { pos, parts: [], ds: [] });
+        const g = spots.get(key);
+        g.parts.push([name, ds.length, at]); g.ds.push(...ds);
+      }
+      for (const { pos, parts, ds } of spots.values()) {
+        const left = pos[0] < 0.5;
+        const px = narrow ? (left ? 0.15 : 0.85) : pos[0], py = narrow ? 0.1 + pos[1] * 0.8 : pos[1];
+        const rad = cluster(ds, X(px), Y(py), 1.1, 1.2);
+        for (const d of ds) { d.color = 'out'; d.ta = 0.85; }
+        let ly = Y(py) + rad + 18;
+        for (const [name, n, at] of parts) {
+          labels.push({ x: X(px), y: ly, text: `${name} · ${n}`, color: c.outText, size: 13, bold: at === s });
+          ly += 17;
+        }
+      }
     }
+    const inCrowd = dots.filter(d => { const b = binOf(d); return !b || b[2] > s; });
 
-    // Dropped dots drift to the sides and stay there, grey.
-    for (const [k, name] of BINS) {
-      const ds = out.filter(d => d.fate === k);
-      if (!ds.length) continue;
-      const [fx, fy] = OUT_SPOTS[k];
-      const cx = narrow ? X(fx < 0.5 ? 0.2 : 0.8) : X(fx), cy = narrow ? Y(fy < 0.5 ? 0.09 : 0.95) : Y(fy);
-      const rad = cluster(ds, cx, cy, 0.85);
-      for (const d of ds) { d.color = 'out'; d.ta = s === 1 ? 1 : 0.55; }
-      labels.push({ x: cx, y: cy + rad + 16, text: `${name} · ${ds.length}`, color: c.outText, size: 13, bold: s === 1 });
-    }
-    for (const d of merges) { d.follow = d.hostDot; d.ta = s === 1 ? 1 : 0; d.color = 'sun'; }
-
-    const cx = X(0.5), cy = Y(0.55);
-    if (s === 1) {
-      const rad = cluster(leads, cx, cy, 1);
-      for (const d of leads) d.color = 'sky';
-      label(cx, cy, rad, 'Real leads', stats.leads);
-      labels.push({ x: cx, y: cy + rad + 22, text: `${stats.merge} duplicates and updates merged in (yellow)`, color: c.muted, size: 13 });
-    } else if (s === 2) {
-      // Score floors: each band sits a little higher, like floors of a building.
+    if (s <= 3) {
+      // Until the merge step, everything still in play is one grey crowd.
+      // After it, only the real leads remain, and they get their colour.
+      const rad = cluster(inCrowd, cx, cy, 1.15, 1.1);
+      for (const d of inCrowd) d.color = s === 3 ? 'sky' : 'raw';
+      label(cx, cy, rad, s === 0 ? 'Rows arrived' : s === 3 ? 'Real leads' : 'Still in play', inCrowd.length);
+    } else if (s === 4) {
+      // Score floors: each band one floor higher. Nobody drops out here:
+      // a low score still gets a rep, the score only decides which one.
       const hs = model.high_score;
-      const bands = [['Low chance', d => d < 0.1, 'violet'], ['Some chance', d => d >= 0.1 && d < 0.2, 'sky'], ['Good chance', d => d >= 0.2 && d < hs, 'mint'], [`Best · ${hs}+`, d => d >= hs, 'sun']];
-      const pos = narrow ? [[0.3, 0.8], [0.72, 0.62], [0.3, 0.42], [0.7, 0.22]] : [[0.24, 0.74], [0.42, 0.62], [0.6, 0.5], [0.77, 0.38]];
+      const bands = [['Low', d => d < 0.1, 'violet'], ['Medium', d => d >= 0.1 && d < 0.2, 'sky'], ['Good', d => d >= 0.2 && d < hs, 'mint'], [`Hot · ${Math.round(hs * 100)}%+`, d => d >= hs, 'sun']];
+      const pos = narrow ? [[0.36, 0.82], [0.64, 0.64], [0.36, 0.44], [0.64, 0.24]] : [[0.3, 0.8], [0.42, 0.64], [0.54, 0.48], [0.66, 0.32]];
       bands.forEach(([name, test, col], j) => {
         const ds = leads.filter(d => test(+d.lead.lead_score));
-        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 0.95);
+        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 1.05);
         for (const d of ds) d.color = col;
         label(X(pos[j][0]), Y(pos[j][1]), rad, name, ds.length);
       });
-    } else if (s === 3) {
-      const names = { de: 'German', en: 'English', pt: 'Portuguese' }, cols = { de: 'ocean', en: 'coral', pt: 'mint' };
-      const keys = ['de', 'en', 'pt', ...new Set(leads.map(d => d.lead.language).filter(l => !['de', 'en', 'pt'].includes(l)))];
-      const pos = narrow ? [[0.5, 0.42], [0.3, 0.78], [0.72, 0.78], [0.5, 0.88]] : [[0.4, 0.55], [0.7, 0.42], [0.72, 0.75], [0.84, 0.6]];
-      keys.forEach((k, j) => {
-        const ds = leads.filter(d => d.lead.language === k);
-        if (!ds.length) return;
-        const p = pos[Math.min(j, pos.length - 1)];
-        const rad = cluster(ds, X(p[0]), Y(p[1]));
-        for (const d of ds) d.color = cols[k] || 'violet';
-        label(X(p[0]), Y(p[1]), rad, names[k] || 'Unknown', ds.length);
-      });
-    } else if (s === 4) {
-      const groups = [['partner', 'Partner → Caro', 'pink'], ['now', 'Rep working now', 'mint'], ['later', 'After hours → first to start', 'violet'], ['queue', 'Nobody free → queue', 'sun']];
-      const pos = narrow ? [[0.3, 0.3], [0.72, 0.42], [0.32, 0.7], [0.72, 0.8]] : [[0.27, 0.38], [0.5, 0.68], [0.73, 0.38], [0.86, 0.75]];
-      groups.forEach(([k, name, col], j) => {
-        const ds = leads.filter(d => d.cat === k);
-        if (!ds.length) return;
-        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]));
-        for (const d of ds) d.color = col;
-        label(X(pos[j][0]), Y(pos[j][1]), rad, name, ds.length);
-      });
-    } else if (s === 5) {
-      const cols = narrow ? 2 : 3;
+    } else if (s === 5 || s === 6) {
+      // Partner leads peel off to Caro first. Then the rest split by language;
+      // leads with no free rep for their language and service go to Caro's queue.
+      const caro = [X(narrow ? 0.64 : 0.68), Y(narrow ? 0.2 : 0.28)];
+      const partner = leads.filter(d => d.cat === 'partner');
+      const r1 = cluster(partner, ...caro, 1);
+      for (const d of partner) d.color = 'pink';
+      label(...caro, r1, 'Partner → Caro', partner.length);
+      if (s === 5) {
+        const rest = leads.filter(d => d.cat !== 'partner');
+        const at = [X(narrow ? 0.42 : 0.4), Y(narrow ? 0.62 : 0.62)];
+        const rad = cluster(rest, ...at, 1.1);
+        for (const d of rest) d.color = 'sky';
+        label(...at, rad, 'To the sales team', rest.length);
+      } else {
+        const queue = [X(narrow ? 0.64 : 0.7), Y(narrow ? 0.86 : 0.78)];
+        const q = leads.filter(d => d.cat === 'queue');
+        const rq = cluster(q, ...queue, 1);
+        for (const d of q) d.color = 'sun';
+        label(...queue, rq, 'No free rep → queue', q.length);
+        const rest = leads.filter(d => d.cat !== 'partner' && d.cat !== 'queue');
+        const names = { de: 'German', en: 'English', pt: 'Portuguese' }, cols = { de: 'ocean', en: 'coral', pt: 'mint' };
+        const n = k => rest.filter(d => d.lead.language === k).length;
+        const keys = [...new Set(rest.map(d => d.lead.language))].sort((a, b) => n(b) - n(a));
+        const pos = narrow ? [[0.36, 0.46], [0.36, 0.8], [0.64, 0.56], [0.5, 0.94]] : [[0.36, 0.5], [0.5, 0.82], [0.47, 0.2], [0.3, 0.86]];
+        keys.forEach((k, j) => {
+          const ds = rest.filter(d => d.lead.language === k);
+          const p = pos[Math.min(j, pos.length - 1)];
+          const rad = cluster(ds, X(p[0]), Y(p[1]));
+          for (const d of ds) d.color = cols[k] || 'violet';
+          label(X(p[0]), Y(p[1]), rad, names[k] || k, ds.length);
+        });
+      }
+    } else if (s === 7) {
       team.forEach((rep, j) => {
         const ds = leads.filter(d => d.lead.owner_rep_id === rep.id);
-        const px = narrow ? 0.3 + (j % 2) * 0.42 : 0.24 + (j % 3) * 0.26;
-        const py = narrow ? 0.28 + Math.floor(j / 2) * 0.27 : 0.38 + Math.floor(j / cols) * 0.36;
-        const rad = cluster(ds, X(px), Y(py), 0.95);
+        const px = narrow ? 0.36 + (j % 2) * 0.28 : 0.3 + (j % 3) * 0.2;
+        const py = narrow ? 0.24 + Math.floor(j / 2) * 0.28 : 0.34 + Math.floor(j / 3) * 0.42;
+        const rad = cluster(ds, X(px), Y(py), 1);
         for (const d of ds) d.color = REP_COLORS[j % REP_COLORS.length];
         label(X(px), Y(py), rad, rep.name, ds.length);
       });
-    } else if (s === 6) {
-      const rad = cluster([...leads].sort((a, b) => a.i - b.i), cx, cy, 0.9);
+    } else if (s === 8) {
+      const rad = cluster([...leads].sort((a, b) => a.i - b.i), cx, cy, 1);
       labels.push({ x: cx, y: cy - rad - 34, text: 'crm_import.csv', color: c.ink, size: 20, bold: true, box: true });
       labels.push({ x: cx, y: cy + rad + 24, text: `${stats.leads} rows, ready to upload`, color: c.muted, size: 14 });
     }
@@ -226,9 +250,8 @@ export function createFlow({ canvas, tooltip }) {
       for (const d of flow.dots) {
         if (d.delay > 0) { d.delay -= dt; continue; }
         let tx = d.tx, ty = d.ty;
-        if (d.follow && step >= 1) { tx = d.follow.x; ty = d.follow.y; }
         // Gentle float, so the crowd feels alive.
-        const amp = step === 0 ? 5 : 1.6;
+        const amp = step === 0 ? 5 : 2.2;
         tx += Math.sin(t * 1.1 + d.i * 0.7) * amp; ty += Math.cos(t * 0.9 + d.i * 1.3) * amp;
         const k = Math.min(1, dt * 3.2);
         d.x += (tx - d.x) * k; d.y += (ty - d.y) * k; d.a += ((d.ta ?? 1) - d.a) * k;
@@ -282,12 +305,13 @@ export function createFlow({ canvas, tooltip }) {
 
   function describe(d) {
     const head = `<b>${esc(d.ext || d.id)}</b> <span class="t-mute">${esc(d.type.replace('lead.', ''))}</span>`;
-    if (step === 0) return head;
-    if (d.fate !== 'lead') return `${head}<br>${esc(d.reason)}${d.host ? ` → ${esc(d.host)}` : ''}`;
+    const bin = BINS.find(b => b[0] === d.fate);
+    if (bin && bin[2] <= step) return `${head}<br>${esc(d.reason)}${d.host ? ` → ${esc(d.host)}` : ''}`;
+    if (step < 3 || !d.lead) return head;
     const l = d.lead;
-    if (step === 1) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${esc(l.service.replace(/_/g, ' '))}`;
-    if (step === 2) return `${head}<br>score ${l.lead_score} · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
-    if (step === 3) return `${head}<br>language ${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))}`;
+    if (step === 3) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${esc(l.service.replace(/_/g, ' '))}`;
+    if (step === 4) return `${head}<br>win chance ${Math.round(l.lead_score * 100)}% · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
+    if (step === 5 || step === 6) return `${head}<br>${esc(l.source.replace(/_/g, ' '))} · language ${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))}`;
     return `${head}<br>${esc(l.owner_rep_id)} at ${esc(l.assigned_at_lisbon)}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
   }
 
