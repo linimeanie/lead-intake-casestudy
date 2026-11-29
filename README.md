@@ -77,25 +77,27 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 `state.json` holds seen event ids, normalised email/phone of imported people, and owner + time of each lead. GDPR deletions keep only the id.
 
 ## Assumptions
-- **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per Lisbon week (Mon–Sun), counted by the week the rep starts on the lead (a Saturday lead counts for the next week). The data has no "lead closed" events, so a true open count is not possible. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
+- **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per work week, counted by the week the lead arrives in (Monday to Friday; a Saturday or Sunday lead counts for the next week). The data has no "lead closed" events, so a true open count is not possible. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
 - **Batch per week:** selection looks at a whole week's leads at once, which works for a file. Running live every few minutes, the same rule becomes a score threshold per week, set from the expected volume.
 - Reps work Monday to Friday; no public holidays.
 - Partner leads go to the partner manager even when she is at capacity ("always" in the brief). The report flags it.
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 340: all 133 hot, 202 medium and 5 partner leads with a low score. Not pursued: 141 low, 57 medium with no rep free that week. Per rep: Ferdinand 54, Moritz 53, Leo 44, Carla 60, Sarah 32, Caro 97 (all partner leads; no hot lead had to queue).
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 335: all 133 hot, 197 medium and 5 partner leads with a low score. Not pursued: 141 low, 62 medium with no rep free that week. Per rep: Ferdinand 52, Moritz 52, Leo 43, Carla 60, Sarah 31, Caro 97 (all partner leads; no hot lead had to queue).
 
-Per working week (a lead arriving after Friday 19:00 or at the weekend belongs to the next week). Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15.
+Per work week. Weeks are worked out from the file: a week is Monday to Friday, and a lead that arrives on Saturday or Sunday belongs to the next week, so each week bucket runs Saturday to Friday. The first week starts with the first lead, the last one ends with the last lead. Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15.
 
-| Rep | Week 1 (16–20 Nov) | Week 2 (23–27 Nov) | Week 3 (Fri 27 eve – 1 Dec, file ends) |
+| Rep | Week 1 (16–20 Nov) | Week 2 (21–27 Nov) | Week 3 (28 Nov – 1 Dec) |
 |---|---|---|---|
-| Ferdinand | 25 | 25 | 4 |
-| Moritz | 25 | 25 | 3 |
-| Leo | 20 | 20 | 4 |
+| Ferdinand | 25 | 25 | 2 |
+| Moritz | 25 | 25 | 2 |
+| Leo | 20 | 20 | 3 |
 | Carla | 20 | 20 | 20 |
-| Sarah | 15 | 15 | 2 |
-| Caro (partners + queue) | 27 | 62 | 8 |
+| Sarah | 15 | 15 | 1 |
+| Caro (partners + queue) | 29 | 61 | 7 |
+
+A later file continues the same weeks: the quota already used in a week is kept in `state.json`, so leads from 2 December are counted in week 3 together with the ones from this file.
 
 The web app has a tab per week to replay the journey for that week alone.
 
