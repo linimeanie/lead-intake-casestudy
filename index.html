@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=16">
+<link rel="stylesheet" href="app/style.css?v=17">
 </head>
 <body>
 <div class="wrap">
@@ -79,9 +79,8 @@
         </div>
       </aside>
       <div class="flow-stage">
-        <div class="scene-legend" aria-label="Legend">
+        <div class="scene-legend" id="scene-legend" aria-label="Lead priority" hidden>
           <span class="lg-group"><b>Lead priority</b><span><i class="lg-p hot">★</i>Hot</span><span><i class="lg-p standard"></i>Medium</span><span><i class="lg-p low"></i>Low</span></span>
-          <span class="lg-group"><b>Rep role</b><span><i class="lg-r" style="--c:#3f6fd8"></i>Senior</span><span><i class="lg-r" style="--c:#8b5cf6"></i>Mid</span><span><i class="lg-r" style="--c:#22a394"></i>Junior</span><span><i class="lg-r" style="--c:#d9579b"></i>Partner</span></span>
         </div>
         <div class="scene-card" id="scene-card" hidden></div>
         <canvas id="flow" aria-label="Every row of the file as a little person, moving through the intake step by step"></canvas>
@@ -98,6 +97,6 @@
   </section>
 
 </div>
-<script type="module" src="app/app.js?v=21"></script>
+<script type="module" src="app/app.js?v=22"></script>
 </body>
 </html>

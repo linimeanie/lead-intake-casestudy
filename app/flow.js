@@ -156,7 +156,7 @@ function weekLabel(weeks, dots) {
 const THEMES = {
   light: {
     sky: ['#fdf3e7', '#f3e8f7', '#e4eefb'], ground: '#e9e2f2', groundLine: '#d6cbe6', hill: 'rgba(160,140,200,.10)',
-    raw: '#9aa3b8', out: '#c4c9d6', lead: '#5b8def', de: '#5b8def', en: '#ef6f8e', pt: '#26b3a3',
+    raw: '#9aa3b8', out: '#c4c9d6', lead: '#9aa3b8', de: '#5b8def', en: '#ef6f8e', pt: '#26b3a3',
     hot: '#f2762e', standard: '#7d8aa3', low: '#c3c7d1',
     ink: '#24223a', muted: '#7b7893', badge: 'rgba(255,255,255,.85)', badgeLine: 'rgba(36,34,58,.08)',
     wall: '#ffffff', wallSide: '#e9e4f2', window: '#2c2a4a', glow: '#ffd27a', glass: 'rgba(255,255,255,.92)', shadow: 'rgba(60,40,110,.14)', skip: '#9aa1b5',
@@ -166,7 +166,7 @@ const THEMES = {
   },
   dark: {
     sky: ['#0f1530', '#1b1f45', '#2a2357'], ground: '#151a38', groundLine: '#2c3363', hill: 'rgba(120,110,220,.10)',
-    raw: '#7d86a6', out: '#3c4468', lead: '#7aa5ff', de: '#7aa5ff', en: '#ff8aa6', pt: '#3fd6c4',
+    raw: '#7d86a6', out: '#3c4468', lead: '#7d86a6', de: '#7aa5ff', en: '#ff8aa6', pt: '#3fd6c4',
     hot: '#ff9a55', standard: '#9aa6bf', low: '#6b7190',
     ink: '#eef0ff', muted: '#a3a6c9', badge: 'rgba(30,34,70,.85)', badgeLine: 'rgba(255,255,255,.08)',
     wall: '#2a3060', wallSide: '#20264f', window: '#11152f', glow: '#ffcf6e', glass: 'rgba(20,24,52,.92)', shadow: 'rgba(0,0,0,.35)', skip: '#4a5277',
