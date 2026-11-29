@@ -68,7 +68,7 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 1. `partner_api` leads always go to the partner manager (rep_06).
 2. The rep must speak the language and cover the service.
 3. Below max open leads and not absent.
-4. Times are in Lisbon. If an eligible rep is working now, they get it; otherwise the rep who starts first (Mon–Fri). `assigned_at_lisbon` is when that rep can start.
+4. Times are in Lisbon. If an eligible rep is working now, they get it. Out of hours, every eligible rep who starts on the next working day (Mon–Fri) counts as equally soon, so a rep who starts at 08:00 does not get every night and weekend lead. `assigned_at_lisbon` is when that rep can start.
 5. Among the reps who can start first: hot → most senior; then lowest workload (used ÷ quota).
 
 Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
@@ -84,17 +84,17 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 335: all 133 hot, 197 medium and 5 partner leads with a low score. Not pursued: 141 low, 62 medium with no rep free that week. Per rep: Ferdinand 52, Moritz 52, Leo 43, Carla 60, Sarah 31, Caro 97 (all partner leads; no hot lead had to queue).
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 335: all 133 hot, 197 medium and 5 partner leads with a low score. Not pursued: 141 low, 62 medium with no rep free that week. Per rep: Ferdinand 56, Moritz 56, Leo 46, Carla 46, Sarah 34, Caro 97 (all partner leads; no hot lead had to queue).
 
 Per work week. Weeks are worked out from the file: a week is Monday to Friday, and a lead that arrives on Saturday or Sunday belongs to the next week, so each week bucket runs Saturday to Friday. The first week starts with the first lead, the last one ends with the last lead. Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15.
 
 | Rep | Week 1 (16–20 Nov) | Week 2 (21–27 Nov) | Week 3 (28 Nov – 1 Dec) |
 |---|---|---|---|
-| Ferdinand | 25 | 25 | 2 |
-| Moritz | 25 | 25 | 2 |
-| Leo | 20 | 20 | 3 |
-| Carla | 20 | 20 | 20 |
-| Sarah | 15 | 15 | 1 |
+| Ferdinand | 25 | 25 | 6 |
+| Moritz | 25 | 25 | 6 |
+| Leo | 20 | 20 | 6 |
+| Carla | 20 | 20 | 6 |
+| Sarah | 15 | 15 | 4 |
 | Caro (partners + queue) | 29 | 61 | 7 |
 
 A later file continues the same weeks: the quota already used in a week is kept in `state.json`, so leads from 2 December are counted in week 3 together with the ones from this file.

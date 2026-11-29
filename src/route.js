@@ -74,11 +74,15 @@ export function route(lead, team, openOf, model) {
   const startOf = r => (nextSlot(r, at) || { at }).at;
   const free = fit.filter(r => openOf(r.id, startOf(r)) < r.max);
   if (!free.length) return give(salesLead, `queue: all reps for ${need} are at capacity`);
-  // Rule 4: whoever can start soonest (working now beats starting later).
+  // Rule 4: whoever can start soonest. Working now beats starting later. Out
+  // of hours, every rep who starts on the first working day counts as equally
+  // soon: a rep whose day starts at 08:00 should not get every night and
+  // weekend lead just because the others start at 09:00.
   const slots = free.map(r => ({ r, s: nextSlot(r, at) })).filter(x => x.s);
   if (!slots.length) return give(salesLead, `queue: no rep for ${need} available soon`);
-  const first = Math.min(...slots.map(x => x.s.at.getTime()));
-  let pool = slots.filter(x => x.s.at.getTime() === first).map(x => x.r);
+  const nowSlots = slots.filter(x => x.s.now);
+  const firstDay = slots.map(x => lisbonParts(x.s.at).date).sort()[0];
+  let pool = (nowSlots.length ? nowSlots : slots.filter(x => lisbonParts(x.s.at).date === firstDay)).map(x => x.r);
   // Rule 5, score: hot leads go to the most senior rep available; low leads
   // stay away from seniors when someone else can take them, so senior time
   // goes where the win chance is highest.

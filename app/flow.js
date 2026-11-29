@@ -324,7 +324,6 @@ export function createFlow({ canvas, tooltip }) {
       const parts = BINS.filter(b => b[3] === which && b[2] <= s && stats.bins[b[0]]);
       title(skipX[j], skipY - hh - fs(22) - parts.length * fs(15), which === 'clean' ? 'Cleaned out' : 'Not pursued', ds.length, { small: true });
       parts.forEach((b, q) => note(skipX[j], skipY - hh - fs(12) - (parts.length - 1 - q) * fs(15), `${b[1]} ${stats.bins[b[0]]}`, { bold: b[2] === s, size: narrow ? 9.5 : 11.5 }));
-      labels.push({ kind: 'skip', x: skipX[j], y: skipY });
     }
 
     const inPlay = dots.filter(d => { const b = binOf(d); return !b || b[2] > s; });

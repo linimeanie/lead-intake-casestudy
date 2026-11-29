@@ -91,12 +91,14 @@ test('route: language + service must match; nobody fits -> rep_06 queue', () => 
   assert.match(q.reason, /^queue/);
 });
 
-test('route: outside hours -> the eligible rep who starts next', () => {
-  // Saturday night: Monday 08:00 Carla starts first among structural + de reps.
-  const r = route({ source: 'web_form', language: 'de', service: 'structural', created_at: parseUtc('2026-11-21T22:10:00Z'), score: 0.1 }, team, () => 0, model);
-  assert.equal(r.owner, 'rep_04');
-  assert.equal(r.assigned_at, '2026-11-23 08:00');
-  assert.match(r.reason, /starts Mon 08:00/);
+test('route: outside hours -> a rep who starts on the next working day', () => {
+  // Saturday night: everyone starts on Monday. Carla starting at 08:00 instead
+  // of 09:00 must not give her every weekend lead: the lowest workload wins.
+  const busy = { rep_01: 5, rep_03: 5, rep_04: 5, rep_05: 0 };
+  const r = route({ source: 'web_form', language: 'de', service: 'structural', created_at: parseUtc('2026-11-21T22:10:00Z'), score: 0.15 }, team, id => busy[id] ?? 0, model);
+  assert.equal(r.owner, 'rep_05');
+  assert.equal(r.assigned_at, '2026-11-23 09:00');
+  assert.match(r.reason, /starts Mon 09:00/);
 });
 
 test('route: absences are respected', () => {
