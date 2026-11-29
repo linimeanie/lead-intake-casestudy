@@ -216,7 +216,7 @@ const STEP_TEXT = [
     title: 'Every lead gets a predicted win chance',
     what: 'The score comes from what 3,200 past leads taught us.',
     stats: () => [[s.tiers.hot, 'Hot', 'hot'], [s.tiers.standard, 'Medium', 'standard'], [s.tiers.low, 'Low', 'low']],
-    result: `In the history, hot leads actually won ${pct(model.tiers[0].win_rate)}, low ones ${pct(model.tiers[2].win_rate)}. <span class="key"><i class="lg-p hot">★</i>hot <i class="lg-p standard"></i>medium <i class="lg-p low"></i>low</span>`,
+    result: `In the history, hot leads actually won ${pct(model.tiers[0].win_rate)}, low ones ${pct(model.tiers[2].win_rate)}.`,
     next: 'Keep the leads worth a rep’s week.',
     why: `The team can work about ${s.weeklyQuota} leads a week, and more arrive.`,
     uses: `Project stage, channel, phone given, service, language (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,
