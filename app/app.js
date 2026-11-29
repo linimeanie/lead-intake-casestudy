@@ -2,11 +2,11 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=8';
-import { renderLearnings } from './learn.js?v=8';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=9';
+import { renderLearnings } from './learn.js?v=9';
 
 const $ = id => document.getElementById(id);
-const KEY = 'planeco-intake-v4';
+const KEY = 'planeco-intake-v5';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
@@ -110,9 +110,9 @@ function render() {
   $('flow-panel').hidden = !last;
   if (!last) { $('fileinfo').textContent = ''; renderLearnings($('learn-body'), { history, spend, model, last: null, team: parseTeam(parseCsv(teamCsv).rows) }); return; }
   const s = last.summary;
-  $('fileinfo').innerHTML = `<b>${esc(s.file)}</b><br>${n(s.events)} rows in, ${n(s.imported)} leads out · ${last.ms ?? '?'} ms`;
-  $('n-crm').textContent = `${n(last.crm.length)} leads, CRM template`;
-  $('n-rej').textContent = `${n(last.rejected.length)} rows with reason`;
+  $('fileinfo').innerHTML = `<b>${esc(s.file)}</b><br>${n(s.events)} rows in, ${n(s.imported)} leads selected · ${last.ms ?? '?'} ms`;
+  $('n-crm').textContent = `${n(last.crm.length)} selected leads, CRM template`;
+  $('n-rej').textContent = `${n(last.rejected.length)} rows, incl. not pursued`;
   $('n-rep').textContent = 'per rep, actions for the CRM';
   const team = parseTeam(parseCsv(teamCsv).rows);
   flowData = buildFlow(lastCsv, last, team, model);
@@ -150,65 +150,60 @@ function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textCo
 // Counts live on the scheme; here only shares and rules.
 const STEP_TEXT = [
   s => ({
-    what: 'Every row of the file becomes a grey dot. The houses on the right are the sales team.',
+    what: 'Every row of the file becomes a dot. The houses are the sales team.',
     why: 'We see the whole pool before anything is decided.',
     uses: 'The raw CSV: new leads, updates and deletion requests, in delivery order.',
-    result: `All rows are still in play. ${pct((s.events - s.leads) / s.events)} of them will not become a lead of their own.`,
+    result: `Only ${pct(s.leads / s.events)} of these rows will end up in a house.`,
     next: 'Throw out what the source sent twice.',
   }),
   s => ({
     what: 'Repeated events drop out.',
-    why: 'The source sometimes sends the same event again. Without this, a person would be imported twice.',
+    why: 'The source sometimes sends the same event again; without this a person is imported twice.',
     uses: 'event_id, in this file and in earlier runs.',
-    result: 'Each event counts once. Repeats go to the grey heap and to rejected.csv.',
     learn: `${pct(s.bins.repeat / s.events)} of rows were repeats: worth raising with the form provider.`,
     next: 'Check that each row is a real, reachable person.',
   }),
   () => ({
     what: 'Rows we cannot work with drop out.',
     why: 'A rep cannot call a lead with no name or no way to reach them, and test leads waste time.',
-    uses: 'Name, email, phone and simple test patterns ("Test Test", test@…). A bad email is fine if the phone works.',
-    result: 'Each dropped row is written to rejected.csv with every reason.',
+    uses: 'Name, email, phone, test patterns ("Test Test", test@…). A bad email is fine if the phone works.',
     next: 'Join rows that belong to the same lead or person.',
   }),
   s => ({
-    what: 'Updates and duplicates join their lead; deletion requests remove it. What is left are the real leads, now in colour.',
-    why: 'One person should have one lead and one owner.',
-    uses: 'external_id for updates; the same email or phone, even typed differently, for duplicates.',
-    result: 'Fields are filled from the joined rows, and phones and emails are tidied.',
-    learn: `${pct(s.leads / s.events)} of rows became a lead.`,
-    next: 'Make sure we know the lead’s language, because it limits who can take it.',
+    what: 'Updates and duplicates join their lead; deletion requests remove it. What is left are real leads.',
+    why: 'One person, one lead. Updates often add the phone number, which raises the score next.',
+    uses: 'external_id for updates; the same email or phone for duplicates.',
+    learn: `${pct(s.scored / s.events)} of rows are real leads. That is the pool we score.`,
+    next: 'Score every real lead with what past leads taught us.',
   }),
   s => ({
-    what: 'Each lead gets a language, without anyone checking by hand.',
-    why: 'Language is the strictest routing rule: only some reps speak English or Portuguese.',
-    uses: 'The form’s language field first. If it is empty, the message text. If that gives no clue, German, because every rep speaks it.',
-    result: `${pct(s.langSource.form / s.leads)} from the form, ${pct(s.langSource.message / s.leads)} read from the message, ${pct(s.langSource.assumed / s.leads)} assumed. No lead waits for a check.`,
-    learn: `Portuguese is the bottleneck: ${pct(s.lang.pt / s.leads)} of leads, and only one rep in the pool speaks it.`,
-    next: 'Score each lead, so we know where senior time pays off.',
+    what: 'Every lead gets a win chance from 3,200 past leads, and a priority: hot, medium or low.',
+    why: 'The team can only work about ' + s.weeklyQuota + ' leads a week, but more arrive. The score tells us which ones are worth their time.',
+    uses: `Project stage, channel, phone given, service, language (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,
+    learn: `Hot leads won ${pct(model.tiers[0].win_rate)} in the past, medium ${pct(model.tiers[1].win_rate)}, low ${pct(model.tiers[2].win_rate)}.`,
+    next: 'Keep only the leads worth a rep’s week.',
   }),
   s => ({
-    what: 'Each lead gets a win chance and a priority.',
-    why: 'Not every lead is worth the same. A senior rep’s hour should go where the chance is highest.',
-    uses: `What we know at intake: project stage, channel, phone given, service, language. Weights learned from 3,200 past leads (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,
-    result: `<b>Hot</b> (top 20% of past leads, won ${pct(model.tiers[0].win_rate)}) goes to a senior rep first. <b>Low</b> (bottom 30%, won ${pct(model.tiers[2].win_rate)}) stays away from seniors. ${pct(s.askPhone / s.leads)} have no phone: the rep asks for one first.`,
-    learn: `Nobody is dropped for a low score: even low leads win ${pct(model.tiers[2].win_rate)}, worth about €${n(Math.round(model.tiers[2].win_rate * model.value_overall))} each.`,
-    next: 'Find the reps who could take each lead.',
+    what: 'We keep every hot lead and the best medium leads that still fit this week’s quotas. Low leads are not pursued.',
+    why: 'A rep’s week is the scarce resource. Filling it with the highest chances first wins the most contracts.',
+    uses: 'Weekly quota per rep (max_open_leads), worked week by week, best score first.',
+    result: `Medium leads without a free rep that week, and low leads, go to "not pursued" in rejected.csv, so marketing can nurture them. Partner leads always stay (rule 1).`,
+    learn: `${pct(s.leads / s.scored)} of real leads are worth pursuing with this team.`,
+    next: 'Sort the kept leads by language, because language decides who can take them.',
   }),
   s => ({
-    what: 'Each lead moves towards the reps who could take it.',
-    why: 'A rep must speak the language and cover the service. Partner leads always go to Caro, the partner manager.',
-    uses: 'sales_team.csv: languages, services, seniority.',
-    result: 'Leads that only one rep can take sit right in front of that house. The others sit between their options.',
-    learn: `${pct(s.single / s.leads)} of leads have only one possible rep, so that rep’s capacity decides how fast they are served.`,
-    next: 'Choose one rep per lead.',
+    what: 'The selected leads gather by language above the houses of the reps who speak it.',
+    why: 'Only some reps speak English or Portuguese, so language narrows the choice first.',
+    uses: 'The form’s language; if empty, the message text; else German. Nobody checks by hand.',
+    learn: `Portuguese leads have one possible rep (Carla), so her quota decides how many we can serve.`,
+    next: 'Pick one rep per lead.',
   }),
   s => ({
-    what: 'Every lead lands in exactly one house.',
+    what: 'Every selected lead moves into one house.',
     why: 'This answers the question: which rep gets which lead?',
-    uses: `Capacity (${s.openDays === 'week' ? 'max_open_leads as a weekly quota, Lisbon weeks' : s.openDays == null ? 'every lead counts forever' : `a lead counts as open for ${s.openDays} days`}), absences, Lisbon working hours, and the priority from the score.`,
-    result: 'Among the reps who can start first: hot to the most senior, low away from seniors, the rest to the lowest workload. When everyone who fits has used their week’s quota, the lead goes to Caro as "queue", so no lead is lost.',
-    learn: 'Every lead’s reason is in assignment_reason, so each choice can be checked.',
+    uses: 'Language and service, weekly quota, absences, Lisbon working hours, seniority.',
+    result: 'Hot leads go to the most senior rep who can start first; medium leads to the lowest workload. Partner leads go to Caro, and hot leads nobody can take go to her queue, so no hot lead is lost.',
+    learn: 'Each lead’s reason is in assignment_reason, so every choice can be checked.',
     extra: `<button class="btn" onclick="document.querySelector('[data-dl=crm]').click()">Download crm_import.csv</button>`,
   }),
 ];

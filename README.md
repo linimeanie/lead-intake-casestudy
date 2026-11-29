@@ -36,7 +36,7 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
             CSV of events
                  |
   1 Clean    fold created/updated/deleted per lead, normalise, validate, drop test leads, merge the same person
-  2 Score    win probability from historical leads, expected value in EUR
+  2 Score    win probability from historical leads -> keep the best leads the team can work this week
   3 Route    five business rules -> owner_rep_id, assigned_at_lisbon, assignment_reason
   4 Output   crm_import.csv, rejected.csv, run_report.txt
   5 State    seen events, people in the CRM, owners -> used by the next run
@@ -57,19 +57,19 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 - Check: trained on the oldest 70%, tested on the newest 30%: AUC 0.75.
 - `lead_score` = estimated win probability. `expected_value_eur` = score × average won contract for that service (building permit 5,469, change of use 3,794, structural 2,691, fire safety 2,452).
 - Not used: `minutes_to_first_contact` (only known after routing), weekend (no effect: 18.6% vs 18.5%), ad spend (cost, not lead quality).
-- Priority from the score, each with a consequence in routing:
-  - **hot** = 0.28 or more, the top 20% of past leads (won 39%): most senior rep who can start first.
-  - **standard** = 0.10 to 0.28 (won 18%): lowest workload.
-  - **low** = under 0.10, the bottom 30% (won 6%): not a senior rep when someone else can take it. Not dropped: a low lead is still worth about EUR 212 in expected value.
+- Priority from the score, and what it means (selection, in `src/pipeline.js`):
+  - **hot** = 0.28 or more, the top 20% of past leads (won 39%): always pursued; most senior rep who can start first; if nobody has room, Caro's queue.
+  - **medium** = 0.10 to 0.28 (won 18%): pursued only while a fitting rep still has quota that week. Leads are worked in weekly batches, best score first.
+  - **low** = under 0.10, the bottom 30% (won 6%): not pursued. A rep's week is the scarce resource, and a hot lead wins six times as often.
   - No phone: the reason says "ask for phone" (missing phone cuts the odds to ×0.38).
-- The priority is written into `assignment_reason` (the CRM template has no extra column for it).
+- Not pursued leads go to `rejected.csv` as `not pursued: …` with their score, so marketing can nurture them. Partner leads are always pursued (rule 1 of the brief). The priority is written into `assignment_reason`.
 
 ### 3 Route (`src/route.js`)
 1. `partner_api` leads always go to the partner manager (rep_06).
 2. The rep must speak the language and cover the service.
 3. Below max open leads and not absent.
 4. Times are in Lisbon. If an eligible rep is working now, they get it; otherwise the rep who starts first (Mon–Fri). `assigned_at_lisbon` is when that rep can start.
-5. Among the reps who can start first: hot → most senior; low → not a senior if someone else can; then lowest workload (open ÷ capacity).
+5. Among the reps who can start first: hot → most senior; then lowest workload (used ÷ quota).
 
 Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
 
@@ -77,13 +77,14 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 `state.json` holds seen event ids, normalised email/phone of imported people, and owner + time of each lead. GDPR deletions keep only the id.
 
 ## Assumptions
-- **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per Lisbon week (Mon–Sun), counted by the week the rep starts on the lead (a Saturday lead assigned on Monday counts for the new week). The data has no "lead closed" events, so a true open count is not possible. On the case file every rep fills their quota and 181 of 538 leads go to the queue (Caro): the team is too small for ~270 leads a week, and the report shows it. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
+- **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per Lisbon week (Mon–Sun), counted by the week the rep starts on the lead (a Saturday lead counts for the next week). The data has no "lead closed" events, so a true open count is not possible. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
+- **Batch per week:** selection looks at a whole week's leads at once, which works for a file. Running live every few minutes, the same rule becomes a score threshold per week, set from the expected volume.
 - Reps work Monday to Friday; no public holidays.
 - Partner leads go to the partner manager even when she is at capacity ("always" in the brief). The report flags it.
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 181 to the queue (weekly quota; 35 with `--open-days 3`). Priority: 133 hot, 259 standard, 146 low; 169 leads without a phone.
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 341: all 133 hot, 203 medium and 5 partner leads. Not pursued: 141 low, 56 medium with no rep free that week. Per rep: Ferdinand 54, Moritz 53, Leo 44, Carla 60, Sarah 32, Caro 98 (97 partner, 1 queue).
 
 ## Before production
 - Read events from the source and write to the CRM API instead of files; mark events as seen only after the CRM accepted them, so a crash means a retry, not a lost lead.

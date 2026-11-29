@@ -1,26 +1,30 @@
-// The intake as one journey. Every input row is a dot. The sales team lives in
-// a row of houses on the right. Step by step the dots are cleaned, enriched,
-// scored and matched, moving closer to the houses, until each lead is inside
-// the house of the rep who gets it.
+// The intake as one journey through a small neighbourhood. Every input row is
+// a dot. The sales team lives in a row of houses on the ground. Step by step
+// the dots are cleaned, scored, selected and sorted by language, until the
+// chosen leads move into the house of the rep who gets them. Whatever drops
+// out lands in one of two skips on the left: "cleaned out" and "not pursued".
 import { parseCsv } from '../src/csv.js';
-import { normLanguage, detectLanguage } from '../src/clean.js';
 import { tierOf } from '../src/score.js';
 
-export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Language', 'Score', 'Match', 'Assign'];
+export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Score', 'Select', 'Language', 'Assign'];
 
-// Grey heaps along the bottom: what drops out, at which step, and where.
+// [fate, label, step it leaves at, skip]
 const BINS = [
-  ['repeat', 'Repeated', 1, 0.07],
-  ['noname', 'Missing name', 2, 0.18],
-  ['test', 'Test lead', 2, 0.28],
-  ['nocontact', 'No contact', 2, 0.28],
-  ['junk', 'Other invalid', 2, 0.28],
-  ['merge', 'Joined its lead', 3, 0.4],
-  ['deleted', 'Deleted', 3, 0.51],
-  ['known', 'Already in CRM', 3, 0.51],
+  ['repeat', 'Repeated', 1, 'clean'],
+  ['noname', 'Missing name', 2, 'clean'],
+  ['test', 'Test lead', 2, 'clean'],
+  ['nocontact', 'No contact', 2, 'clean'],
+  ['junk', 'Other invalid', 2, 'clean'],
+  ['merge', 'Joined its lead', 3, 'clean'],
+  ['deleted', 'Deleted', 3, 'clean'],
+  ['known', 'Already in CRM', 3, 'clean'],
+  ['low', 'Low score', 5, 'skip'],
+  ['noroom', 'Medium, no room', 5, 'skip'],
 ];
 const binOf = d => BINS.find(b => b[0] === d.fate);
 const junkKind = why => why.startsWith('test') ? 'test' : /missing (first|last)_name/.test(why) ? 'noname' : /no email or phone|invalid/.test(why) ? 'nocontact' : 'junk';
+const TIERS = ['hot', 'standard', 'low'];
+const TIER_NAME = { hot: 'Hot', standard: 'Medium', low: 'Low' };
 
 export function categoryOf(r) {
   const a = r.assignment_reason;
@@ -40,7 +44,10 @@ export function buildFlow(eventsCsv, result, team, model) {
   for (const r of result.rejected) {
     if (r.reason.startsWith('repeated event (already processed')) earlierRepeat.add(r.event_id);
     else if (!r.reason.startsWith('repeated') && !rejByExt.has(r.external_id)) rejByExt.set(r.external_id, r.reason);
+    const m = r.reason.match(/\(merged into (\S+)\)/);
+    if (m) mergedInto.set(r.external_id, m[1]);
   }
+  const notPursued = ext => (rejByExt.get(ext) || '').startsWith('not pursued') && !/merged into/.test(rejByExt.get(ext));
   const seen = new Set();
   const dots = rows.map((r, i) => {
     const id = String(r.event_id || '').trim() || 'row' + i;
@@ -49,7 +56,7 @@ export function buildFlow(eventsCsv, result, team, model) {
     const d = { i, id, ext, type, fate: 'junk', reason: '', raw: r };
     if (seen.has(id) || earlierRepeat.has(id)) { d.fate = 'repeat'; d.reason = 'repeated event'; return d; }
     seen.add(id);
-    const hostOf = e => (crmById.has(e) ? e : mergedInto.get(e));
+    const hostOf = e => (crmById.has(e) || notPursued(e) ? e : mergedInto.get(e));
     if (type === 'lead.deletion_requested') { d.fate = 'deleted'; d.reason = 'deletion request'; return d; }
     if (type === 'lead.updated') {
       const host = hostOf(ext);
@@ -59,10 +66,16 @@ export function buildFlow(eventsCsv, result, team, model) {
       return d;
     }
     if (type === 'lead.created') {
-      if (crmById.has(ext)) { d.fate = 'lead'; d.lead = crmById.get(ext); return d; }
+      if (crmById.has(ext)) { d.fate = 'lead'; d.lead = crmById.get(ext); d.score = +d.lead.lead_score; return d; }
       if (mergedInto.has(ext)) { d.fate = 'merge'; d.host = mergedInto.get(ext); d.reason = 'same person, merged'; return d; }
       const why = rejByExt.get(ext) || 'rejected';
       d.reason = why;
+      if (why.startsWith('not pursued')) {
+        d.fate = why.includes('low score') ? 'low' : 'noroom';
+        d.score = +(why.match(/\(([\d.]+)\)/) || [0, 0])[1];
+        d.language = String(r.language || '').trim().toLowerCase();
+        return d;
+      }
       d.fate = why.startsWith('deleted') ? 'deleted' : why.startsWith('already in CRM') ? 'known' : junkKind(why);
       return d;
     }
@@ -70,270 +83,357 @@ export function buildFlow(eventsCsv, result, team, model) {
     return d;
   });
 
-  const pool = team.filter(t => !t.partner);
-  const manager = team.find(t => t.partner) || team[team.length - 1];
   const leads = dots.filter(d => d.fate === 'lead');
-  for (const d of leads) {
-    const l = d.lead;
-    d.cat = categoryOf(l);
-    d.tier = tierOf(model, +l.lead_score);
-    d.owner = l.owner_rep_id;
-    const given = normLanguage(d.raw.language);
-    d.langSource = given ? 'form' : detectLanguage(d.raw.message, l.country).source;
-    // Which reps could take this lead (language and service), before capacity and time.
-    d.eligible = d.cat === 'partner' ? [manager.id] : pool.filter(t => t.languages.includes(l.language) && t.services.includes(l.service)).map(t => t.id);
-    if (!d.eligible.length) d.eligible = [manager.id];
-  }
-  const n = f => leads.filter(f).length;
+  const scored = dots.filter(d => d.fate === 'lead' || d.fate === 'low' || d.fate === 'noroom');
+  for (const d of scored) d.tier = tierOf(model, d.score);
+  for (const d of leads) { d.cat = categoryOf(d.lead); d.owner = d.lead.owner_rep_id; d.language = d.lead.language; }
+  const n = (arr, f) => arr.filter(f).length;
+  const pool = team.filter(t => !t.partner);
   const s = result.summary;
   const stats = {
-    events: rows.length, leads: leads.length,
-    dropped: dots.length - leads.length,
-    bins: Object.fromEntries(BINS.map(([k]) => [k, dots.filter(d => d.fate === k).length])),
-    lang: Object.fromEntries(['de', 'en', 'pt'].map(k => [k, n(d => d.lead.language === k)])),
-    langSource: Object.fromEntries(['form', 'message', 'assumed'].map(k => [k, n(d => d.langSource === k)])),
-    tiers: Object.fromEntries(['hot', 'standard', 'low'].map(k => [k, n(d => d.tier === k)])),
-    askPhone: n(d => !d.lead.phone),
-    partner: n(d => d.cat === 'partner'), queue: n(d => d.cat === 'queue'),
-    single: n(d => d.cat === 'team' && d.eligible.length === 1),
-    perRep: team.map(t => ({ ...t, n: n(d => d.owner === t.id), hot: n(d => d.owner === t.id && d.tier === 'hot'), low: n(d => d.owner === t.id && d.tier === 'low'),
-      partner: n(d => d.owner === t.id && d.cat === 'partner'), queue: n(d => d.owner === t.id && d.cat === 'queue') })),
+    events: rows.length, leads: leads.length, scored: scored.length,
+    cleaned: dots.length - scored.length,
+    bins: Object.fromEntries(BINS.map(([k]) => [k, n(dots, d => d.fate === k)])),
+    tiers: Object.fromEntries(TIERS.map(k => [k, n(scored, d => d.tier === k)])),
+    keptTiers: Object.fromEntries(TIERS.map(k => [k, n(leads, d => d.tier === k)])),
+    lang: Object.fromEntries(['de', 'en', 'pt'].map(k => [k, n(leads, d => d.language === k)])),
+    partner: n(leads, d => d.cat === 'partner'), queue: n(leads, d => d.cat === 'queue'),
+    weeklyQuota: pool.reduce((a, t) => a + t.max, 0),
+    perRep: team.map(t => ({ ...t, n: n(leads, d => d.owner === t.id), hot: n(leads, d => d.owner === t.id && d.tier === 'hot'),
+      partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue') })),
     openDays: s.open_days,
   };
-  return { dots, leads, stats, team, model };
+  return { dots, leads, scored, stats, team, model };
 }
 
 // ---------------------------------------------------------------- renderer
 
-// Colour = meaning. Grey: not yet known or dropped. After scoring, a dot's
-// colour is its priority. Each rep's house has its own colour.
-export const PALETTE = {
-  light: { raw: '#8a93a6', out: '#c9ced9', outText: '#7a8398', lead: '#4cc9f0', de: '#3a86ff', en: '#ff6b6b', pt: '#2ec4b6',
-    hot: '#ff9f1c', standard: '#4cc9f0', low: '#a78bfa', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a', glass: '#f4f8fc' },
-  dark: { raw: '#8f98b8', out: '#3e4664', outText: '#8f98b8', lead: '#5fd4f7', de: '#5f9dff', en: '#ff8080', pt: '#3fe0cf',
-    hot: '#ffb347', standard: '#5fd4f7', low: '#b9a2ff', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22', glass: '#151c36' },
+const THEMES = {
+  light: {
+    sky: ['#fdf3e7', '#f3e8f7', '#e4eefb'], ground: '#e9e2f2', groundLine: '#d6cbe6', hill: 'rgba(160,140,200,.10)',
+    raw: '#9aa3b8', out: '#c4c9d6', lead: '#5b8def', de: '#5b8def', en: '#ef6f8e', pt: '#26b3a3',
+    hot: '#ff8a3d', standard: '#5b8def', low: '#b49cf0',
+    ink: '#24223a', muted: '#7b7893', badge: 'rgba(255,255,255,.85)', badgeLine: 'rgba(36,34,58,.08)',
+    wall: '#ffffff', wallSide: '#e9e4f2', window: '#2c2a4a', glow: '#ffd27a', glass: 'rgba(255,255,255,.92)', shadow: 'rgba(60,40,110,.16)', skip: '#cfd3de',
+  },
+  dark: {
+    sky: ['#0f1530', '#1b1f45', '#2a2357'], ground: '#151a38', groundLine: '#2c3363', hill: 'rgba(120,110,220,.10)',
+    raw: '#7d86a6', out: '#3c4468', lead: '#7aa5ff', de: '#7aa5ff', en: '#ff8aa6', pt: '#3fd6c4',
+    hot: '#ffa45c', standard: '#7aa5ff', low: '#c3aefc',
+    ink: '#eef0ff', muted: '#a3a6c9', badge: 'rgba(30,34,70,.85)', badgeLine: 'rgba(255,255,255,.08)',
+    wall: '#2a3060', wallSide: '#20264f', window: '#11152f', glow: '#ffcf6e', glass: 'rgba(20,24,52,.92)', shadow: 'rgba(0,0,0,.35)', skip: '#4a5277',
+  },
 };
-export const HOUSE_COLORS = ['#3a86ff', '#ff6b6b', '#2ec4b6', '#f15bb5', '#80c442', '#8b5cf6'];
+export const HOUSE_COLORS = ['#5b8def', '#ef6f8e', '#26b3a3', '#f2a541', '#8e6cf0', '#e05fb4'];
+
+const easeInOut = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
 export function createFlow({ canvas, tooltip }) {
   const ctx = canvas.getContext('2d');
-  let W = 1000, H = 620, R = 4, flow = null, step = 0, raf = 0, last = 0, t = 0, labels = [], c = PALETTE.light, narrow = false;
-  let houses = []; // { rep, color, x, y, w, h (current), tx, ty, tw, th (target), lines }
+  let W = 1000, H = 620, R = 3.6, flow = null, step = 0, raf = 0, now = 0, labels = [], c = THEMES.light, narrow = false;
+  let houses = [], sprites = {}, groundY = 0;
   const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   function resize() {
     const w = canvas.clientWidth || 800;
     narrow = w < 600;
-    const cssH = narrow ? w * 1.45 : Math.min(w * 0.66, Math.max(480, window.innerHeight * 0.72));
-    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 4;
+    const cssH = narrow ? w * 1.35 : Math.min(w * 0.62, Math.max(480, window.innerHeight * 0.72));
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
     canvas.style.height = cssH + 'px';
+    makeSprites();
     if (flow) layout(step, true);
   }
 
+  // A soft, lit dot per colour, drawn once and stamped many times.
+  function makeSprites() {
+    c = THEMES[isDark() ? 'dark' : 'light'];
+    const scale = (canvas.width / W) || 1, r = R * scale, size = Math.ceil(r * 4);
+    sprites = {};
+    for (const k of ['raw', 'out', 'lead', 'de', 'en', 'pt', 'hot', 'standard', 'low']) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = size;
+      const g = cv.getContext('2d'), m = size / 2;
+      const halo = g.createRadialGradient(m, m, r * 0.6, m, m, r * 2);
+      halo.addColorStop(0, hexA(c[k], k === 'out' ? 0 : 0.28)); halo.addColorStop(1, hexA(c[k], 0));
+      g.fillStyle = halo; g.fillRect(0, 0, size, size);
+      const body = g.createRadialGradient(m - r * 0.35, m - r * 0.4, r * 0.1, m, m, r);
+      body.addColorStop(0, mix(c[k], '#ffffff', 0.45)); body.addColorStop(1, c[k]);
+      g.fillStyle = body; g.beginPath(); g.arc(m, m, r, 0, Math.PI * 2); g.fill();
+      sprites[k] = { cv, size: size / scale };
+    }
+  }
+
   // Loose, organic cluster around (cx, cy).
-  function cluster(dots, cx, cy, spread = 1, chaos = 1) {
-    const gap = R * 2.6 * spread;
+  function cluster(dots, cx, cy, spread = 1, chaos = 1, squash = 0.85) {
+    const gap = R * 2.7 * spread;
     dots.forEach((d, k) => {
       const r = gap * 0.56 * Math.sqrt(k + 0.5) * (0.85 + hash(d.i + 11) * 0.3), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.9 * chaos;
-      d.tx = cx + Math.cos(a) * r * 1.15 + (hash(d.i + 9) - 0.5) * gap * chaos;
-      d.ty = cy + Math.sin(a) * r * 0.9 + (hash(d.i + 5) - 0.5) * gap * chaos;
-      d.ta = 1;
+      target(d, cx + Math.cos(a) * r * 1.18 + (hash(d.i + 9) - 0.5) * gap * chaos, cy + Math.sin(a) * r * squash + (hash(d.i + 5) - 0.5) * gap * chaos);
     });
-    return gap * 0.56 * Math.sqrt(dots.length + 0.5) * 0.9;
+    return gap * 0.56 * Math.sqrt(dots.length + 0.5) * squash;
   }
-  // Dots in neat rows inside a rectangle: leads seen through the windows.
+  // A heap that settles on the ground, widest at the bottom.
+  function heap(dots, cx, baseY) {
+    // A mound: a wide base row, each row a little narrower.
+    const gap = R * 2.05, base = Math.max(3, Math.ceil(Math.sqrt(dots.length * 2.4)));
+    let row = 0, k = 0, w = base;
+    dots.forEach(d => {
+      if (k >= w) { row++; k = 0; w = Math.max(3, Math.round(base - row * 0.9)); }
+      target(d, cx + (k - (w - 1) / 2) * gap + (hash(d.i + 3) - 0.5) * 2, baseY - R - row * gap * 0.86 + (hash(d.i + 4) - 0.5) * 2);
+      k++;
+    });
+    return (row + 1) * gap * 0.86;
+  }
   function grid(dots, x, y, w, h) {
     const n = Math.max(1, dots.length);
     let cols = Math.max(1, Math.ceil(Math.sqrt(n * w / h)));
     let rows = Math.ceil(n / cols);
-    const gap = Math.min(w / cols, h / rows, R * 3.2);
+    const gap = Math.min(w / cols, h / rows, R * 3.1);
     cols = Math.max(1, Math.floor(w / gap)); rows = Math.ceil(n / cols);
     const ox = x + (w - cols * gap) / 2 + gap / 2, oy = y + h - rows * gap + gap / 2;
-    dots.forEach((d, k) => { d.tx = ox + (k % cols) * gap; d.ty = oy + Math.floor(k / cols) * gap; d.ta = 1; });
+    dots.forEach((d, k) => target(d, ox + (k % cols) * gap, oy + Math.floor(k / cols) * gap));
   }
-  const text = (x, y, s, o = {}) => labels.push({ x, y, text: s, color: o.color || c.ink, size: o.size || 14, bold: o.bold, align: o.align || 'center' });
+  function target(d, x, y) { d.tx = x; d.ty = y; d.ta = 1; }
+  const title = (x, y, text, count, o = {}) => labels.push({ kind: 'title', x, y, text, count, ...o });
+  const note = (x, y, text, o = {}) => labels.push({ kind: 'note', x, y, text, ...o });
 
-  // Where the houses stand. During the journey: a column on the right (a row
-  // at the bottom on phones). At the end: big, in a 3 x 2 grid.
+  // Houses: a street along the ground during the journey, a big 3 x 2 grid at the end.
   function placeHouses(final) {
-    const team = flow.team, k = team.length;
-    team.forEach((rep, j) => {
-      const h = houses[j];
+    const k = flow.team.length;
+    houses.forEach((h, j) => {
       if (final) {
-        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols);
-        const top = narrow ? 70 : 30, cw = W / cols, ch = (H - top - (narrow ? 110 : 60)) / rowsN;
-        h.tw = cw * (narrow ? 0.8 : 0.72); h.th = ch * (narrow ? 0.62 : 0.64);
-        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + ch * 0.06;
-      } else if (narrow) {
-        const cw = W / 3;
-        h.tw = 150; h.th = 78;
-        h.tx = cw * (j % 3) + (cw - h.tw) / 2; h.ty = H * 0.72 + Math.floor(j / 3) * 135;
+        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols), top = narrow ? 80 : 46;
+        const cw = W / cols, ch = (H - top - (narrow ? 120 : 60)) / rowsN;
+        h.tw = cw * (narrow ? 0.66 : 0.56); h.th = ch * 0.66;
+        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + ch * 0.04;
       } else {
-        const ch = (H - 40) / k;
-        h.tw = 78; h.th = ch * 0.5;
-        h.tx = W * 0.775; h.ty = 20 + ch * j + ch * 0.32;
+        const x0 = narrow ? 0.05 : 0.32, x1 = 0.98, cw = (x1 - x0) * W / k;
+        h.tw = cw * (narrow ? 0.7 : 0.62); h.th = h.tw * 0.95;
+        h.tx = x0 * W + cw * j + (cw - h.tw) / 2; h.ty = groundY - h.th;
       }
     });
   }
-  const houseCenter = h => [h.tx + h.tw / 2, h.ty + h.th / 2];
   const houseOf = id => houses.find(h => h.rep.id === id);
 
   function layout(s, instant = false) {
     if (!flow) return;
-    c = PALETTE[isDark() ? 'dark' : 'light'];
+    c = THEMES[isDark() ? 'dark' : 'light'];
     labels = [];
-    const { dots, leads, stats } = flow;
-    for (const d of dots) d.delay = instant ? 0 : hash(d.i + 3) * 0.6;
-    const X = f => f * W, Y = f => f * H;
+    const { dots, leads, scored, stats } = flow;
     const final = s === STEP_NAMES.length - 1;
+    groundY = narrow ? H * 0.86 : H * 0.8;
     placeHouses(final);
-    for (const h of houses) h.lines = null;
+    const X = f => f * W, Y = f => f * H;
+    const sky = narrow ? Y(0.36) : Y(0.4);
 
-    // Journey area: the crowd starts on the left and moves right step by step.
-    const jx = f => narrow ? X(0.5) : X(f);
-    const jy = narrow ? Y(0.3) : Y(0.4);
-    const bottom = narrow ? Y(0.64) : Y(0.86);
+    // Skips on the ground, left: what was cleaned out, and what we chose not to pursue.
+    const skipX = narrow ? [X(0.2), X(0.62)] : [X(0.07), X(0.215)];
+    const skipY = narrow ? Y(0.74) : groundY;
+    for (const [which, j] of [['clean', 0], ['skip', 1]]) {
+      const ds = dots.filter(d => { const b = binOf(d); return b && b[3] === which && b[2] <= s; });
+      if (!ds.length || final) { for (const d of ds) d.ta = 0; continue; }
+      const hh = heap(ds, skipX[j], skipY);
+      for (const d of ds) { d.color = 'out'; d.ta = 0.95; }
+      const parts = BINS.filter(b => b[3] === which && b[2] <= s && stats.bins[b[0]]);
+      title(skipX[j], skipY - hh - fs(22) - parts.length * fs(15), which === 'clean' ? 'Cleaned out' : 'Not pursued', ds.length, { small: true });
+      parts.forEach((b, q) => note(skipX[j], skipY - hh - fs(12) - (parts.length - 1 - q) * fs(15), `${b[1]} ${stats.bins[b[0]]}`, { bold: b[2] === s, size: narrow ? 9.5 : 11.5 }));
+      labels.push({ kind: 'skip', x: skipX[j], y: skipY });
+    }
 
-    // Dropout heaps along the bottom, staying where they fell.
-    const heaps = new Map();
-    for (const [k, name, at, fx] of BINS) {
-      const ds = dots.filter(d => d.fate === k);
-      if (!ds.length || at > s) continue;
-      if (!heaps.has(fx)) heaps.set(fx, { parts: [], ds: [] });
-      heaps.get(fx).parts.push([name, ds.length, at]); heaps.get(fx).ds.push(...ds);
-    }
-    for (const [fx, { parts, ds }] of heaps) {
-      const hx = narrow ? X(0.08 + fx * 1.6) : X(fx);
-      const rad = cluster(ds, hx, bottom, 0.9, 1.3);
-      for (const d of ds) { d.color = 'out'; d.ta = final ? 0 : 0.9; }
-      if (final) continue;
-      let ly = bottom + rad + 14;
-      for (const [name, n, at] of parts) { text(hx, ly, `${name} ${n}`, { color: c.outText, size: narrow ? 10 : 12.5, bold: at === s }); ly += narrow ? 26 : 15; }
-    }
     const inPlay = dots.filter(d => { const b = binOf(d); return !b || b[2] > s; });
+    for (const d of dots) d.delay = instant ? 0 : hash(d.i + 3) * 0.5;
 
     if (s <= 3) {
-      const at = [jx([0.2, 0.25, 0.3, 0.34][s]), jy];
+      const at = [narrow ? X(0.5) : X([0.2, 0.25, 0.3, 0.34][s]), sky];
       const rad = cluster(inPlay, ...at, 1.1, 1.1);
       for (const d of inPlay) d.color = s === 3 ? 'lead' : 'raw';
-      text(at[0], at[1] - rad - 26, s === 0 ? 'Rows arrived' : s === 3 ? 'Real leads' : 'Still in play', { bold: true, size: 15 });
-      text(at[0], at[1] - rad - 9, `${inPlay.length}`, { color: c.muted, size: 13 });
-    } else if (s === 4) {
-      // Enrich: language, the first thing that decides who can take a lead.
-      const order = ['de', 'en', 'pt'], names = { de: 'German', en: 'English', pt: 'Portuguese' };
-      const pos = narrow ? [[0.3, 0.26], [0.7, 0.2], [0.72, 0.42]] : [[0.36, 0.42], [0.58, 0.24], [0.6, 0.6]];
-      order.forEach((k, j) => {
-        const ds = leads.filter(d => d.lead.language === k);
-        if (!ds.length) return;
-        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 1);
-        for (const d of ds) d.color = k;
-        text(X(pos[j][0]), Y(pos[j][1]) - rad - 24, names[k], { bold: true, size: 15 });
-        text(X(pos[j][0]), Y(pos[j][1]) - rad - 8, `${ds.length}`, { color: c.muted, size: 13 });
-      });
-    } else if (s === 5) {
-      // Score: three lanes. Colour is now priority and stays with the lead.
-      const lanes = [['hot', 'Hot: senior rep first'], ['standard', 'Standard: lowest workload'], ['low', 'Low: not a senior rep']];
-      lanes.forEach(([k, name], j) => {
-        const ds = leads.filter(d => d.tier === k);
-        const cx = narrow ? X(0.5) : X(0.5), cy = narrow ? Y(0.1 + j * 0.17) : Y(0.17 + j * 0.25);
-        const gap = R * 2.6, cols = Math.ceil(ds.length / (narrow ? 5 : 8));
-        ds.forEach((d, q) => {
-          d.tx = cx + ((q % cols) - cols / 2) * gap + (hash(d.i + 7) - 0.5) * gap * 0.9;
-          d.ty = cy + (Math.floor(q / cols) - (narrow ? 2.5 : 3.5)) * gap + (hash(d.i + 8) - 0.5) * gap * 0.9; d.ta = 1; d.color = k;
+      title(at[0], at[1] - rad - 18, s === 0 ? 'Rows arrived' : s === 3 ? 'Real leads' : 'Still in play', inPlay.length);
+    } else if (s === 4 || s === 5) {
+      // Score: three lanes, best on top. Select: low and medium-without-room
+      // fall into the "not pursued" skip; the rest moves on as one group.
+      const lanes = TIERS.map((k, j) => ({ k, ds: (s === 4 ? scored : leads).filter(d => d.tier === k) }));
+      if (s === 4) {
+        lanes.forEach(({ k, ds }, j) => {
+          const cx = narrow ? X(0.5) : X(0.46), cy = narrow ? Y(0.1 + j * 0.15) : Y(0.12 + j * 0.2);
+          const rows = narrow ? 5 : 6, gap = R * 2.7, cols = Math.ceil(ds.length / rows);
+          ds.sort((a, b) => b.score - a.score || a.i - b.i).forEach((d, q) => {
+            target(d, cx + (Math.floor(q / rows) - cols / 2) * gap + (hash(d.i + 7) - 0.5) * gap * 0.8, cy + ((q % rows) - (rows - 1) / 2) * gap + (hash(d.i + 8) - 0.5) * gap * 0.8);
+            d.color = k;
+          });
+          const lx = narrow ? cx : cx - cols * gap / 2 - 16;
+          title(lx, narrow ? cy - rows * gap / 2 - 14 : cy, TIER_NAME[k], ds.length, { align: narrow ? 'center' : 'right' });
         });
-        const lx = cx - cols * gap / 2 - 12;
-        if (narrow) { text(cx, cy - 4 * gap - 6, `${name} · ${ds.length}`, { bold: true, size: 13 }); }
-        else { text(lx, cy - 7, name.split(':')[0], { bold: true, size: 15, align: 'right' }); text(lx, cy + 11, `${ds.length}`, { color: c.muted, size: 13, align: 'right' }); }
-      });
-      // Senior houses get a hint: they wait for the hot lane.
-      for (const h of houses) if (h.rep.seniority === 'senior' && !h.rep.partner) h.lines = 'hot';
-    } else if (s === 6) {
-      // Match: each lead floats in front of the reps who could take it
-      // (language + service). Partner leads and leads nobody fits go to Caro.
-      for (const d of leads) {
-        const cs = d.eligible.map(id => houseCenter(houseOf(id)));
-        const mx = cs.reduce((a, p) => a + p[0], 0) / cs.length, my = cs.reduce((a, p) => a + p[1], 0) / cs.length;
-        const spreadOut = 1 + (cs.length - 1) * 0.6;
-        if (narrow) { d.tx = mx + (hash(d.i + 4) - 0.5) * 220; d.ty = Y(0.5) + (hash(d.i + 6) - 0.5) * Y(0.13); }
-        else { d.tx = W * 0.57 + hash(d.i + 4) * W * 0.16; d.ty = my + (hash(d.i + 6) - 0.5) * 34 * spreadOut; }
-        d.ta = 1; d.color = d.tier;
+      } else {
+        const at = [narrow ? X(0.5) : X(0.52), sky];
+        const kept = [...leads].sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || b.score - a.score);
+        const rad = cluster(kept, ...at, 1, 0.9);
+        for (const d of kept) d.color = d.tier;
+        title(at[0], at[1] - rad - 18, 'Selected', kept.length);
+        note(at[0], at[1] + rad + 18, `${stats.keptTiers.hot} hot · ${stats.keptTiers.standard} medium${stats.keptTiers.low ? ` · ${stats.keptTiers.low} partner` : ''}`);
       }
-      text(narrow ? X(0.5) : X(0.65), narrow ? Y(0.4) : Y(0.035), 'Who could take it?', { bold: true, size: 15 });
+    } else if (s === 6) {
+      // Language: the selected leads split by language and gather above the
+      // houses of the reps who speak it.
+      const names = { de: 'German', en: 'English', pt: 'Portuguese' };
+      for (const k of ['de', 'en', 'pt']) {
+        const ds = leads.filter(d => d.language === k);
+        if (!ds.length) continue;
+        const speakers = houses.filter(h => h.rep.languages.includes(k));
+        const xs = speakers.map(h => h.tx + h.tw / 2);
+        const cx = k === 'de' ? (narrow ? X(0.4) : X(0.5)) : k === 'en' ? (narrow ? X(0.8) : X(0.82)) : xs[0];
+        const cy = k === 'de' ? (narrow ? Y(0.24) : Y(0.32)) : k === 'en' ? (narrow ? Y(0.2) : Y(0.24)) : (narrow ? Y(0.52) : Y(0.56));
+        const rad = cluster(ds.sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier)), cx, cy, 1, 0.9);
+        for (const d of ds) d.color = d.tier;
+        title(cx, cy - rad - 18, names[k], ds.length);
+        for (const h of speakers) h.hint = (h.hint || 0) + 1;
+      }
+      for (const h of houses) h.lang = true;
     } else if (final) {
-      // Assign: every lead inside the house of the rep who gets it.
       for (const h of houses) {
-        const ds = leads.filter(d => d.owner === h.rep.id).sort((a, b) => ['hot', 'standard', 'low'].indexOf(a.tier) - ['hot', 'standard', 'low'].indexOf(b.tier) || a.i - b.i);
-        const roof = h.th * 0.3, pad = 12;
-        grid(ds, h.tx + pad, h.ty + roof + pad, h.tw - pad * 2, h.th - roof - pad * 2);
+        const ds = leads.filter(d => d.owner === h.rep.id).sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || a.i - b.i);
+        const roof = h.th * 0.34, pad = h.tw * 0.07;
+        grid(ds, h.tx + pad, h.ty + roof + pad, h.tw - pad * 2, h.th - roof - pad * 1.6);
         for (const d of ds) d.color = d.tier;
         const p = stats.perRep.find(r => r.id === h.rep.id);
-        const extra = h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.low} low`;
-        const sc = narrow ? 2.2 : 1;
-        text(h.tx + h.tw / 2, h.ty + h.th + 18 * sc, `${h.rep.name} · ${p.n}`, { bold: true, size: 16 });
-        text(h.tx + h.tw / 2, h.ty + h.th + 37 * sc, extra, { color: c.muted, size: 13 });
+        const extra = h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`;
+        title(h.tx + h.tw / 2, h.ty + h.th + 22, h.rep.name, p.n, { big: true });
+        note(h.tx + h.tw / 2, h.ty + h.th + 44, extra);
       }
-      if (narrow) { text(W / 2, H - 60, `${stats.leads} leads assigned, none without a rep.`, { color: c.muted, size: 13 }); text(W / 2, H - 24, `${stats.dropped} rows dropped in cleaning.`, { color: c.muted, size: 13 }); }
-      else text(W / 2, H - 16, `${stats.leads} leads assigned, none left without a rep. ${stats.dropped} rows dropped in cleaning (rejected.csv).`, { color: c.muted, size: 13.5 });
+      if (narrow) { note(W / 2, H - 70, `${stats.leads} leads assigned.`, { size: 12 }); note(W / 2, H - 34, `Not pursued ${stats.bins.low + stats.bins.noroom} · cleaned out ${stats.cleaned}.`, { size: 12 }); }
+      else note(W / 2, H - 18, `${stats.leads} leads assigned. Not pursued: ${stats.bins.low} low score, ${stats.bins.noroom} medium without room. Cleaned out: ${stats.cleaned} rows.`, { size: 13 });
     }
-    if (s >= 5) legend();
-    finish(instant);
-  }
-
-  function legend() {
-    const items = [['hot', 'Hot'], ['standard', 'Standard'], ['low', 'Low']];
-    let x = 24; const y = narrow ? 30 : 22;
-    labels.push({ legend: items, x, y });
-  }
-
-  function finish(instant) {
-    if (instant && flow) {
-      for (const d of flow.dots) { d.x = d.tx; d.y = d.ty; d.a = d.ta ?? 1; d.delay = 0; }
-      for (const h of houses) Object.assign(h, { x: h.tx, y: h.ty, w: h.tw, h: h.th });
+    for (const h of houses) { h.lang = s === 6; h.final = final; h.count = final ? stats.perRep.find(r => r.id === h.rep.id).n : 0; }
+    if (s >= 4) labels.push({ kind: 'legend' });
+    // Start each dot's tween from where it is now.
+    for (const d of dots) {
+      d.sx = d.x; d.sy = d.y; d.sa = d.a; d.t0 = now + (d.delay || 0) * 1000; d.dur = instant ? 0 : 1100 + hash(d.i + 21) * 500;
+      d.bend = (hash(d.i + 31) - 0.5) * 120;
+      if (instant) { d.x = d.tx; d.y = d.ty; d.a = d.ta ?? 1; }
     }
+    if (instant) for (const h of houses) Object.assign(h, { x: h.tx, y: h.ty, w: h.tw, h: h.th });
   }
 
   function frame(ms) {
-    const dt = Math.min(0.05, (ms - (last || ms)) / 1000); last = ms; t += dt;
+    const dt = Math.min(0.05, (ms - (now || ms)) / 1000); now = ms;
     if (flow) {
-      const k = Math.min(1, dt * 3.2);
       for (const d of flow.dots) {
-        if (d.delay > 0) { d.delay -= dt; continue; }
-        const still = step === STEP_NAMES.length - 1 && d.fate === 'lead';
-        const amp = still ? 0 : step === 0 ? 5 : 2;
-        const tx = d.tx + Math.sin(t * 1.1 + d.i * 0.7) * amp, ty = d.ty + Math.cos(t * 0.9 + d.i * 1.3) * amp;
-        d.x += (tx - d.x) * k; d.y += (ty - d.y) * k; d.a += ((d.ta ?? 1) - d.a) * k;
+        const p = d.dur ? Math.max(0, Math.min(1, (ms - d.t0) / d.dur)) : 1;
+        const e = easeInOut(p);
+        // Curved path: a gentle arc instead of a straight line.
+        const mx = (d.sx + d.tx) / 2 + d.bend * 0.3, my = (d.sy + d.ty) / 2 - Math.abs(d.bend) * 0.4;
+        const bx = (1 - e) * (1 - e) * d.sx + 2 * (1 - e) * e * mx + e * e * d.tx;
+        const by = (1 - e) * (1 - e) * d.sy + 2 * (1 - e) * e * my + e * e * d.ty;
+        const settled = step === STEP_NAMES.length - 1 || binOf(d)?.[2] <= step;
+        const amp = settled ? 0 : (step === 0 ? 3 : 1.4) * e;
+        d.x = bx + Math.sin(ms / 900 + d.i * 0.7) * amp; d.y = by + Math.cos(ms / 1100 + d.i * 1.3) * amp;
+        d.a = (d.sa ?? 1) + ((d.ta ?? 1) - (d.sa ?? 1)) * e;
       }
+      const k = Math.min(1, dt * 4);
       for (const h of houses) { h.x += (h.tx - h.x) * k; h.y += (h.ty - h.y) * k; h.w += (h.tw - h.w) * k; h.h += (h.th - h.h) * k; }
     }
     draw();
     raf = requestAnimationFrame(frame);
   }
 
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, c.sky[0]); g.addColorStop(0.55, c.sky[1]); g.addColorStop(1, c.sky[2]);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    if (step === STEP_NAMES.length - 1) return;
+    // Soft hills and the ground the houses stand on.
+    ctx.fillStyle = c.hill;
+    ctx.beginPath(); ctx.moveTo(0, groundY);
+    ctx.bezierCurveTo(W * 0.2, groundY - 70, W * 0.4, groundY - 20, W * 0.6, groundY - 55);
+    ctx.bezierCurveTo(W * 0.75, groundY - 85, W * 0.9, groundY - 30, W, groundY - 45);
+    ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = c.ground; ctx.fillRect(0, groundY, W, H - groundY);
+    ctx.fillStyle = c.groundLine; ctx.fillRect(0, groundY, W, 2);
+  }
+
   function drawHouse(h) {
-    const final = step === STEP_NAMES.length - 1;
-    const roof = h.h * 0.3, body = h.h - roof;
-    ctx.lineJoin = 'round'; ctx.lineWidth = final ? 3 : 2.5; ctx.strokeStyle = c.line;
-    // Roof in the rep's colour.
-    ctx.fillStyle = h.color;
-    ctx.beginPath(); ctx.moveTo(h.x - 6, h.y + roof); ctx.lineTo(h.x + h.w / 2, h.y); ctx.lineTo(h.x + h.w + 6, h.y + roof); ctx.closePath(); ctx.fill(); ctx.stroke();
-    // Body: a window you can see the leads through.
-    ctx.fillStyle = final ? c.glass : c.card;
-    ctx.fillRect(h.x, h.y + roof, h.w, body); ctx.strokeRect(h.x, h.y + roof, h.w, body);
+    const final = h.final, roof = h.h * 0.34, body = h.h - roof, side = final ? 0 : h.w * 0.16;
+    const x = h.x, y = h.y, w = h.w;
+    // Ground shadow.
+    ctx.fillStyle = c.shadow;
+    ctx.beginPath(); ctx.ellipse(x + w / 2 + side / 2, y + h.h + 2, w * 0.62, Math.max(4, h.h * 0.05), 0, 0, Math.PI * 2); ctx.fill();
+    // Side wall (depth).
+    if (side) {
+      ctx.fillStyle = c.wallSide;
+      ctx.beginPath(); ctx.moveTo(x + w, y + roof); ctx.lineTo(x + w + side, y + roof - side * 0.5); ctx.lineTo(x + w + side, y + h.h - side * 0.5); ctx.lineTo(x + w, y + h.h); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = shade(h.color, -0.25);
+      ctx.beginPath(); ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2 + side, y - side * 0.5); ctx.lineTo(x + w + side + w * 0.06, y + roof - side * 0.5); ctx.lineTo(x + w + w * 0.06, y + roof); ctx.closePath(); ctx.fill();
+    }
+    // Front wall.
+    const wg = ctx.createLinearGradient(0, y + roof, 0, y + h.h);
+    wg.addColorStop(0, final ? c.glass : c.wall); wg.addColorStop(1, final ? c.glass : mix(c.wall, c.wallSide, 0.5));
+    ctx.fillStyle = wg; roundRect(x, y + roof, w, body, Math.min(8, w * 0.05)); ctx.fill();
+    ctx.strokeStyle = hexA(h.color, final ? 0.55 : 0.0); ctx.lineWidth = 2; if (final) ctx.stroke();
+    // Roof with a soft gradient.
+    const rg = ctx.createLinearGradient(0, y, 0, y + roof);
+    rg.addColorStop(0, mix(h.color, '#ffffff', 0.18)); rg.addColorStop(1, shade(h.color, -0.08));
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.moveTo(x - w * 0.06, y + roof); ctx.lineTo(x + w / 2, y); ctx.lineTo(x + w * 1.06, y + roof); ctx.closePath(); ctx.fill();
     if (!final) {
-      // Door and window, so it reads as a house at small size.
-      ctx.fillStyle = h.color; ctx.globalAlpha = 0.85;
-      const dw = h.w * 0.2, dh = body * 0.55;
-      ctx.fillRect(h.x + h.w * 0.62, h.y + h.h - dh, dw, dh);
-      ctx.globalAlpha = 0.35; ctx.fillRect(h.x + h.w * 0.16, h.y + roof + body * 0.25, h.w * 0.28, body * 0.35);
-      ctx.globalAlpha = 1;
-      const tag = h.rep.partner ? 'partners + queue' : `${h.rep.seniority} · ${h.rep.languages.join(' ')}`;
-      ctx.textAlign = narrow ? 'center' : 'left'; ctx.textBaseline = 'middle';
-      const lx = narrow ? h.x + h.w / 2 : h.x + h.w + 14, ly = narrow ? h.y + h.h + 16 : h.y + h.h * 0.45;
-      ctx.font = `800 ${narrow ? 22 : 14.5}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.ink; ctx.fillText(h.rep.name, lx, ly);
-      ctx.font = `600 ${narrow ? 18 : 12}px Nunito, system-ui, sans-serif`; ctx.fillStyle = h.lines === 'hot' ? c.hot : c.muted;
-      ctx.fillText(h.lines === 'hot' ? 'senior: hot first' : tag, lx, ly + (narrow ? 22 : 16));
+      // Chimney, door and two windows; windows glow when the language step lights them.
+      ctx.fillStyle = shade(h.color, -0.15); ctx.fillRect(x + w * 0.7, y + roof * 0.25, w * 0.1, roof * 0.45);
+      const lit = h.lang;
+      const win = (wx, wy, ww, wh) => {
+        if (lit) { const gg = ctx.createRadialGradient(wx + ww / 2, wy + wh / 2, 1, wx + ww / 2, wy + wh / 2, ww * 1.6); gg.addColorStop(0, hexA(c.glow, 0.55)); gg.addColorStop(1, hexA(c.glow, 0)); ctx.fillStyle = gg; ctx.fillRect(wx - ww, wy - wh, ww * 3, wh * 3); }
+        ctx.fillStyle = lit ? c.glow : c.window; roundRect(wx, wy, ww, wh, 2); ctx.fill();
+      };
+      win(x + w * 0.14, y + roof + body * 0.2, w * 0.24, body * 0.3);
+      win(x + w * 0.62, y + roof + body * 0.2, w * 0.24, body * 0.3);
+      ctx.fillStyle = shade(h.color, -0.1); roundRect(x + w * 0.4, y + h.h - body * 0.48, w * 0.2, body * 0.48, 3); ctx.fill();
+      // Name plate under the house.
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = `700 ${fs(13)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.ink;
+      ctx.fillText(h.rep.name, x + w / 2 + side / 2, groundY + fs(16));
+      ctx.font = `600 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.muted;
+      ctx.fillText(h.rep.partner ? 'partners + queue' : `${h.rep.languages.join(' · ')}${narrow ? '' : ' · ' + h.rep.seniority}`, x + w / 2 + side / 2, groundY + fs(31));
+    }
+  }
+
+  const fs = px => px * (narrow ? 2.1 : 1);
+
+  function drawLabel(l) {
+    ctx.textBaseline = 'middle';
+    if (l.kind === 'skip') {
+      // A small skip (waste container) under the heap.
+      const w = narrow ? 150 : 74, h = narrow ? 22 : 12;
+      ctx.fillStyle = c.skip; ctx.beginPath(); ctx.moveTo(l.x - w / 2, l.y - h); ctx.lineTo(l.x + w / 2, l.y - h); ctx.lineTo(l.x + w / 2 - 6, l.y); ctx.lineTo(l.x - w / 2 + 6, l.y); ctx.closePath(); ctx.fill();
+      return;
+    }
+    if (l.kind === 'legend') {
+      let x = narrow ? 30 : 22; const y = narrow ? 34 : 22;
+      ctx.font = `700 ${fs(12)}px Nunito, system-ui, sans-serif`; ctx.textAlign = 'left';
+      for (const k of TIERS) {
+        if (step >= 5 && k === 'low') continue;
+        const sp = sprites[k]; const r = fs(9);
+        ctx.drawImage(sp.cv, x - r / 2, y - r / 2, r * 2, r * 2);
+        ctx.fillStyle = c.muted; ctx.fillText(TIER_NAME[k], x + r * 1.8, y + r / 2); x += ctx.measureText(TIER_NAME[k]).width + r * 4;
+      }
+      return;
+    }
+    if (l.kind === 'note') {
+      ctx.font = `${l.bold ? 800 : 600} ${fs(l.size || 11.5)}px Nunito, system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.fillStyle = c.muted; ctx.fillText(l.text, l.x, l.y);
+      return;
+    }
+    // Title with a count badge.
+    const size = fs(l.big ? 16 : l.small ? 12.5 : 14.5);
+    ctx.font = `800 ${size}px Nunito, system-ui, sans-serif`;
+    const tw = ctx.measureText(l.text).width;
+    ctx.font = `800 ${size * 0.82}px Nunito, system-ui, sans-serif`;
+    const cnt = l.count != null ? l.count.toLocaleString('en-US') : '';
+    const cw = cnt ? ctx.measureText(cnt).width + size * 0.9 : 0, gap = cnt ? size * 0.4 : 0, total = tw + gap + cw;
+    let x0 = l.align === 'right' ? l.x - total : l.x - total / 2;
+    ctx.textAlign = 'left'; ctx.font = `800 ${size}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.ink; ctx.fillText(l.text, x0, l.y);
+    if (cnt) {
+      const bx = x0 + tw + gap, bh = size * 1.25;
+      ctx.fillStyle = c.badge; roundRect(bx, l.y - bh / 2, cw, bh, bh / 2); ctx.fill();
+      ctx.strokeStyle = c.badgeLine; ctx.lineWidth = 1; ctx.stroke();
+      ctx.font = `800 ${size * 0.82}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.muted; ctx.textAlign = 'center'; ctx.fillText(cnt, bx + cw / 2, l.y + 0.5);
     }
   }
 
@@ -342,31 +442,20 @@ export function createFlow({ canvas, tooltip }) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!flow) return;
+    drawBackground();
+    for (const l of labels) if (l.kind === 'skip') drawLabel(l);
     for (const h of houses) drawHouse(h);
     for (const d of flow.dots) {
       if (d.a < 0.02) continue;
+      const sp = sprites[d.color] || sprites.lead;
       ctx.globalAlpha = d.a;
-      ctx.fillStyle = c[d.color] || c.lead;
-      ctx.beginPath(); ctx.arc(d.x, d.y, R, 0, Math.PI * 2); ctx.fill();
-      if (d === hover) { ctx.strokeStyle = c.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.drawImage(sp.cv, d.x - sp.size / 2, d.y - sp.size / 2, sp.size, sp.size);
     }
     ctx.globalAlpha = 1;
-    ctx.textBaseline = 'middle';
-    for (const l of labels) {
-      if (l.legend) {
-        let x = l.x;
-        ctx.font = `700 ${narrow ? 28 : 13}px Nunito, system-ui, sans-serif`; ctx.textAlign = 'left';
-        for (const [k, name] of l.legend) {
-          const r0 = narrow ? 10 : 5;
-          ctx.fillStyle = c[k]; ctx.beginPath(); ctx.arc(x + r0, l.y, r0, 0, Math.PI * 2); ctx.fill();
-          ctx.fillStyle = c.ink; ctx.fillText(name, x + r0 * 3, l.y); x += ctx.measureText(name).width + r0 * 7;
-        }
-        continue;
-      }
-      ctx.font = `${l.bold ? 800 : 600} ${l.size * (narrow ? 2.2 : 1)}px Nunito, system-ui, sans-serif`;
-      ctx.textAlign = l.align; ctx.fillStyle = l.color; ctx.fillText(l.text, l.x, l.y);
-    }
+    if (hover) { ctx.strokeStyle = c.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hover.x, hover.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
+    for (const l of labels) if (l.kind !== 'skip') drawLabel(l);
   }
+  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
   // Hover: the id and what happened to it.
   let hover = null;
@@ -388,19 +477,15 @@ export function createFlow({ canvas, tooltip }) {
     const head = `<b>${esc(d.ext || d.id)}</b> <span class="t-mute">${esc(d.type.replace('lead.', ''))}</span>`;
     const bin = binOf(d);
     if (bin && bin[2] <= step) return `${head}<br>${esc(d.reason)}${d.host ? ` → ${esc(d.host)}` : ''}`;
-    if (step < 3 || !d.lead) return head;
-    const l = d.lead, svc = esc(l.service.replace(/_/g, ' '));
-    if (step === 3) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${svc}`;
-    if (step === 4) return `${head}<br>language ${esc(l.language)} (${d.langSource === 'form' ? 'from the form' : d.langSource === 'message' ? 'read from the message' : 'assumed'})`;
-    if (step === 5) return `${head}<br>${d.tier} · win chance ${Math.round(l.lead_score * 100)}% · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
-    const names = d.eligible.map(id => flow.team.find(t => t.id === id)?.name).join(', ');
-    if (step === 6) return `${head}<br>${l.language} · ${svc}<br>could go to: ${esc(names)}`;
-    const rep = flow.team.find(t => t.id === d.owner);
-    return `${head}<br>${esc(rep ? rep.name : d.owner)} · ${d.tier}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
+    if (step < 4 || d.score == null) return head;
+    if (step <= 5 || !d.lead) return `${head}<br>${TIER_NAME[d.tier]} · win chance ${Math.round(d.score * 100)}%`;
+    const l = d.lead, rep = flow.team.find(t => t.id === d.owner);
+    if (step === 6) return `${head}<br>${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))} · ${TIER_NAME[d.tier]}`;
+    return `${head}<br>${esc(rep ? rep.name : d.owner)} · ${TIER_NAME[d.tier]}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
   }
 
   window.addEventListener('resize', () => resize());
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => layout(step, false));
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { makeSprites(); layout(step, false); });
 
   return {
     load(f) {
@@ -408,7 +493,7 @@ export function createFlow({ canvas, tooltip }) {
       flow = f; step = 0;
       houses = f.team.map((rep, j) => ({ rep, color: HOUSE_COLORS[j % HOUSE_COLORS.length], x: 0, y: 0, w: 0, h: 0 }));
       resize();
-      for (const d of flow.dots) { d.x = -20 - hash(d.i + 2) * 200; d.y = H * 0.4 + (hash(d.i) - 0.5) * H * 0.6; d.a = 1; }
+      for (const d of flow.dots) { d.x = -30 - hash(d.i + 2) * 160; d.y = H * 0.35 + (hash(d.i) - 0.5) * H * 0.4; d.a = 1; }
       layout(0);
       for (const h of houses) Object.assign(h, { x: h.tx, y: h.ty, w: h.tw, h: h.th });
       if (first || !raf) raf = requestAnimationFrame(frame);
@@ -423,3 +508,7 @@ export function createFlow({ canvas, tooltip }) {
 
 const hash = n => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+function rgb(hex) { const v = parseInt(hex.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; }
+function hexA(hex, a) { if (!hex.startsWith('#')) return hex; const [r, g, b] = rgb(hex); return `rgba(${r},${g},${b},${a})`; }
+function mix(a, b, t) { if (!a.startsWith('#') || !b.startsWith('#')) return a; const x = rgb(a), y = rgb(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`; }
+function shade(hex, t) { return t < 0 ? mix(hex, '#000000', -t) : mix(hex, '#ffffff', t); }

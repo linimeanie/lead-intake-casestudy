@@ -3,7 +3,7 @@
 // both call run().
 import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
-import { scoreLead } from './score.js';
+import { scoreLead, tierOf } from './score.js';
 import { parseTeam, route } from './route.js';
 import { isoUtc, lisbonParts, lisbonToUtc, weekOf } from './time.js';
 
@@ -79,27 +79,46 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     imported.push(lead);
   }
 
-  // ---- 2 Score, 3 Route (in arrival order, so fairness follows time)
-  imported.sort((a, b) => a.created_at - b.created_at || a.order - b.order);
+  // ---- 2 Score, then select: we only pursue the best leads the team can work.
+  // Leads are worked in weekly batches (the week a rep would start on them).
+  // Within a week, best score first: partner leads always go to the partner
+  // manager; hot leads always get a rep (the queue if nobody has room);
+  // standard leads only while a fitting rep has quota left; low leads are not
+  // pursued. Not pursued leads go to rejected.csv with the reason.
+  for (const lead of imported) { const s = scoreLead(model, lead); lead.score = s.score; lead.expected = s.expected; lead.tier = tierOf(model, s.score); }
+  const workWeek = l => { const p = lisbonParts(l.created_at); const skip = p.weekday === 'Sat' ? 2 : p.weekday === 'Sun' ? 1 : 0; return weekOf(new Date(l.created_at.getTime() + skip * 86400000)); };
+  const weeks = [...new Set(imported.map(workWeek))].sort();
   const crm = [];
-  for (const lead of imported) {
-    const s = scoreLead(model, lead);
-    lead.score = s.score;
-    const r = route(lead, team, (id, when) => openCount(state, id, when || lead.created_at, openDays), model);
-    crm.push({
-      external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),
-      first_name: lead.first_name, last_name: lead.last_name, email: lead.email, phone: lead.phone,
-      postcode: lead.postcode, country: lead.country, language: lead.language, service: lead.service,
-      project_stage: lead.project_stage, source: lead.source, utm_source: lead.utm_source, utm_campaign: lead.utm_campaign,
-      gclid: lead.gclid, fbclid: lead.fbclid, owner_rep_id: r.owner, assigned_at_lisbon: r.assigned_at,
-      lead_score: s.score.toFixed(2), expected_value_eur: s.expected, assignment_reason: r.reason,
-      merged_external_ids: lead.merged.join(';'),
-    });
-    // ---- 5 State
-    const keys = personKeys(lead);
-    for (const k of keys) state.people[k] = lead.external_id;
-    state.leads[lead.external_id] = { owner: r.owner, keys, at: lead.created_at.getTime(), slot: slotTime(r.assigned_at) };
-    for (const m of lead.merged) state.leads[m] = { owner: r.owner, keys: [], merged_into: lead.external_id };
+  const notPursued = [];
+  for (const wk of weeks) {
+    const batch = imported.filter(l => workWeek(l) === wk)
+      .sort((a, b) => (b.source === 'partner_api') - (a.source === 'partner_api') || b.score - a.score || a.created_at - b.created_at || a.order - b.order);
+    for (const lead of batch) {
+      const partner = lead.source === 'partner_api';
+      if (!partner && lead.tier === 'low') { notPursued.push([lead, `not pursued: low score (${lead.score.toFixed(2)})`]); continue; }
+      const r = route(lead, team, (id, when) => openCount(state, id, when || lead.created_at, openDays), model);
+      if (!partner && lead.tier === 'standard' && r.reason.startsWith('queue')) { notPursued.push([lead, `not pursued: medium score, no rep with room this week (${lead.score.toFixed(2)})`]); continue; }
+      crm.push({
+        external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),
+        first_name: lead.first_name, last_name: lead.last_name, email: lead.email, phone: lead.phone,
+        postcode: lead.postcode, country: lead.country, language: lead.language, service: lead.service,
+        project_stage: lead.project_stage, source: lead.source, utm_source: lead.utm_source, utm_campaign: lead.utm_campaign,
+        gclid: lead.gclid, fbclid: lead.fbclid, owner_rep_id: r.owner, assigned_at_lisbon: r.assigned_at,
+        lead_score: lead.score.toFixed(2), expected_value_eur: lead.expected, assignment_reason: r.reason,
+        merged_external_ids: lead.merged.join(';'), _order: lead.created_at.getTime() * 1000 + (lead.order || 0),
+      });
+      // ---- 5 State
+      const keys = personKeys(lead);
+      for (const k of keys) state.people[k] = lead.external_id;
+      state.leads[lead.external_id] = { owner: r.owner, keys, at: lead.created_at.getTime(), slot: slotTime(r.assigned_at) };
+      for (const m of lead.merged) state.leads[m] = { owner: r.owner, keys: [], merged_into: lead.external_id };
+    }
+  }
+  crm.sort((a, b) => a._order - b._order);
+  for (const r of crm) delete r._order;
+  for (const [lead, reason] of notPursued) {
+    rejected.push({ event_id: lead.event_id, external_id: lead.external_id, reason });
+    for (const m of lead.merged) rejected.push({ event_id: '', external_id: m, reason: `${reason.replace(/ \(.*\)$/, '')} (merged into ${lead.external_id})` });
   }
   for (const id of folded.seenNow) if (!id.startsWith('row:')) state.seen_events.push(id);
   state.deleted = [...deletedSet];
@@ -113,6 +132,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     queue: crm.filter(r => r.assignment_reason.startsWith('queue')).length,
     updates_applied: folded.leads.reduce((s, l) => s + (l.updates || 0), 0),
     expected_value: crm.reduce((s, r) => s + r.expected_value_eur, 0),
+    not_pursued: { low: notPursued.filter(([, r]) => r.includes('low score')).length, no_room: notPursued.filter(([, r]) => r.includes('no rep with room')).length },
     priority: Object.fromEntries(['hot', 'standard', 'low'].map(t => [t, crm.filter(r => r.assignment_reason.includes(`priority ${t}`)).length])),
     ask_phone: crm.filter(r => r.assignment_reason.includes('(ask for phone)')).length,
     per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
@@ -163,7 +183,8 @@ export function reportText(s, state) {
   L.push('');
   L.push(`Imported ${s.imported} leads, rejected ${s.rejected}, merged ${s.merged} duplicates into existing leads, ${s.deleted} deleted on request, ${s.updates_applied} updates applied.`);
   L.push(`Expected value of imported leads: EUR ${s.expected_value.toLocaleString('en-US')}.`);
-  L.push(`Priority: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} standard, ${s.priority.low} low (not a senior rep). ${s.ask_phone} leads have no phone: ask for one first.`);
+  L.push(`Selected: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} medium (only while a rep had room), ${s.priority.low} low (partner leads only). ${s.ask_phone} have no phone: ask for one first.`);
+  L.push(`Not pursued: ${s.not_pursued.low} low score, ${s.not_pursued.no_room} medium score with no rep free that week (listed in rejected.csv).`);
   L.push('');
   L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (Lisbon weeks, Mon-Sun):'
     : `Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);

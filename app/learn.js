@@ -31,13 +31,16 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
   // ---- live counts for the chain
   const crm = last?.crm || [];
   const tierCount = k => crm.filter(r => r.assignment_reason.includes(`priority ${k}`)).length;
+  // Every real lead in the file, selected or not, with its score.
+  const allScores = [...crm.map(r => +r.lead_score), ...(last?.rejected || []).filter(r => r.reason.startsWith('not pursued') && !r.reason.includes('merged into')).map(r => +(r.reason.match(/\(([\d.]+)\)/) || [0, 0])[1])];
+  const fileTier = k => allScores.filter(v => tierOf(model, v) === k).length;
 
   const chain = [
     ['Past leads', n(rows.length), '#a-perf'],
     ['Patterns', '5 signals', '#a-good'],
     ['Score', 'transparent weights', '#a-score'],
     ['New file', last ? `${n(crm.length)} leads` : 'no file yet', '#a-apply'],
-    ['Priority', last ? `${tierCount('hot')} hot · ${tierCount('low')} low` : '–', '#a-apply'],
+    ['Selected', last ? `${tierCount('hot')} hot · ${tierCount('standard')} medium` : '–', '#a-apply'],
     ['Reps', `${team.length} houses`, null],
   ];
 
@@ -130,13 +133,13 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
     <p class="small muted">Left of the middle lowers the chance, right raises it. ×1.00 means no effect.</p>
     <h3>From score to action</h3>
     <div class="tbl plain"><table class="tiers"><thead><tr><th>Priority</th><th>Rule</th><th class="num">Share of past leads</th><th class="num">Actually won</th><th>What happens</th></tr></thead><tbody>
-      <tr><td><span class="dot hot"></span><b>Hot</b></td><td>${pct(T.hot.from)} or more</td><td class="num">${pct(T.hot.share)}</td><td class="num">${pct(T.hot.win_rate)}</td><td>Most senior rep who can start first; call the same day.</td></tr>
-      <tr><td><span class="dot standard"></span><b>Standard</b></td><td>${pct(T.standard.from)} to ${pct(T.hot.from)}</td><td class="num">${pct(T.standard.share)}</td><td class="num">${pct(T.standard.win_rate)}</td><td>Rep with the lowest workload.</td></tr>
-      <tr><td><span class="dot low"></span><b>Low</b></td><td>under ${pct(T.standard.from)}</td><td class="num">${pct(T.low.share)}</td><td class="num">${pct(T.low.win_rate)}</td><td>Not a senior rep when someone else can take it.</td></tr>
+      <tr><td><span class="dot hot"></span><b>Hot</b></td><td>${pct(T.hot.from)} or more</td><td class="num">${pct(T.hot.share)}</td><td class="num">${pct(T.hot.win_rate)}</td><td>Always pursued. Most senior rep who can start first; call the same day. If nobody has room: Caro's queue.</td></tr>
+      <tr><td><span class="dot standard"></span><b>Medium</b></td><td>${pct(T.standard.from)} to ${pct(T.hot.from)}</td><td class="num">${pct(T.standard.share)}</td><td class="num">${pct(T.standard.win_rate)}</td><td>Pursued only while a fitting rep has quota left that week, best first. Otherwise not pursued.</td></tr>
+      <tr><td><span class="dot low"></span><b>Low</b></td><td>under ${pct(T.standard.from)}</td><td class="num">${pct(T.low.share)}</td><td class="num">${pct(T.low.win_rate)}</td><td>Not pursued (partner leads excepted). Listed in rejected.csv for nurturing.</td></tr>
     </tbody></table></div>
     <ul class="rules">
       <li><b>Needs more information:</b> no phone number. Missing a phone cuts the odds to ×${model.odds['phone_given=no']}; the reason says "ask for phone", so the rep starts there.</li>
-      <li><b>Excluded:</b> nobody for a low score. Even low leads win ${pct(T.low.win_rate)}, worth about ${eur(T.low.win_rate * model.value_overall)} each in expected value. Leads are only excluded in cleaning: repeats, tests, unreachable people.</li>
+      <li><b>Excluded:</b> low leads (won ${pct(T.low.win_rate)}, about ${eur(T.low.win_rate * model.value_overall)} expected each) and medium leads that don't fit a rep's week. A rep's hour is worth more on a hot lead (won ${pct(T.hot.win_rate)}). They are not deleted: rejected.csv lists them as "not pursued".</li>
       <li><b>Expected value</b> = win chance × average won contract for the service (${Object.entries(model.value_by_service).map(([k, v]) => `${L(k).toLowerCase()} ${eur(v)}`).join(', ')}).</li>
     </ul>
   </section>
@@ -146,8 +149,8 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
     ${last ? `
     <div class="apply">
       <div>
-        <h3>Priority in this file vs the past</h3>
-        ${['hot', 'standard', 'low'].map(k => { const c = tierCount(k); return `<div class="cmp"><span><span class="dot ${k}"></span>${k[0].toUpperCase() + k.slice(1)}</span><span class="bar" title="${c} leads"><i class="${k}" style="width:${(c / crm.length * 100).toFixed(1)}%"></i></span><b>${pct(c / crm.length)}</b><small>past ${pct(T[k].share)}</small></div>`; }).join('')}
+        <h3>Priority of all real leads in this file vs the past</h3>
+        ${['hot', 'standard', 'low'].map(k => { const c = fileTier(k); return `<div class="cmp"><span><span class="dot ${k}"></span>${{ hot: 'Hot', standard: 'Medium', low: 'Low' }[k]}</span><span class="bar" title="${c} leads"><i class="${k}" style="width:${(c / allScores.length * 100).toFixed(1)}%"></i></span><b>${pct(c / allScores.length)}</b><small>past ${pct(T[k].share)}</small></div>`; }).join('')}
         <p class="small muted">A mix close to the past means the file looks like the leads the score learned from.</p>
       </div>
       <div>

@@ -132,8 +132,19 @@ test('capacity: max_open_leads is a weekly quota per Lisbon week', () => {
   assert.notEqual(r.owner, 'rep_05');
   const out = go(Array.from({ length: 30 }, (_, i) => ev({ event_id: 'w' + i, external_id: 'w' + i, email: `p${i}@mail.example`, language: 'pt', service: 'fire_safety', source: 'web_form' })));
   const carla = out.crm.filter(r => r.owner_rep_id === 'rep_04').length;
-  assert.equal(carla, 20); // Carla is the only Portuguese speaker; the rest queue
-  assert.equal(out.crm.filter(r => r.assignment_reason.startsWith('queue')).length, 10);
+  assert.equal(carla, 20); // Carla is the only Portuguese speaker
+  // The other 10: hot ones queue with Caro, medium ones are not pursued.
+  const others = out.crm.filter(r => r.owner_rep_id !== 'rep_04').length + out.rejected.filter(r => r.reason.startsWith('not pursued')).length;
+  assert.equal(others, 10);
+});
+
+test('select: low leads are not pursued, best first within a week', () => {
+  const out = go([
+    ev({ event_id: 'l1', external_id: 'l1', email: 'l1@mail.example', project_stage: 'idea', utm_source: 'meta' }),
+    ev({ event_id: 'h1', external_id: 'h1', email: 'h1@mail.example', project_stage: 'rejected_needs_fix', phone: '+491511234567' }),
+  ]);
+  assert.deepEqual(out.crm.map(r => r.external_id), ['h1']);
+  assert.match(out.rejected.find(r => r.external_id === 'l1').reason, /not pursued: low score/);
 });
 
 test('score: model learns the obvious signal and ranks better than chance', () => {
