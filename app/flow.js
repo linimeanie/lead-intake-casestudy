@@ -37,6 +37,7 @@ const BINS = [
   ['known', 'Already in CRM', 3, 'clean'],
   ['low', 'Low score', 5, 'skip'],
   ['noroom', 'Medium, no room', 5, 'skip'],
+  ['carry', 'Partner, next week', 5, 'skip'],
 ];
 const binOf = d => BINS.find(b => b[0] === d.fate);
 const junkKind = why => why.startsWith('test') ? 'test' : /missing (first|last)_name/.test(why) ? 'noname' : /no email or phone|invalid/.test(why) ? 'nocontact' : 'junk';
@@ -64,7 +65,7 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     const m = r.reason.match(/\(merged into (\S+)\)/);
     if (m) mergedInto.set(r.external_id, m[1]);
   }
-  const notPursued = ext => (rejByExt.get(ext) || '').startsWith('not pursued') && !/merged into/.test(rejByExt.get(ext));
+  const notPursued = ext => /^(not pursued|carried over to next week:)/.test(rejByExt.get(ext) || '') && !/merged into/.test(rejByExt.get(ext));
   const seen = new Set();
   let dots = rows.map((r, i) => {
     const id = String(r.event_id || '').trim() || 'row' + i;
@@ -87,8 +88,8 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
       if (mergedInto.has(ext)) { d.fate = 'merge'; d.host = mergedInto.get(ext); d.reason = 'same person, merged'; return d; }
       const why = rejByExt.get(ext) || 'rejected';
       d.reason = why;
-      if (why.startsWith('not pursued')) {
-        d.fate = why.includes('low score') ? 'low' : 'noroom';
+      if (why.startsWith('not pursued') || why.startsWith('carried over to next week:')) {
+        d.fate = why.startsWith('carried') ? 'carry' : why.includes('low score') ? 'low' : 'noroom';
         d.score = +(why.match(/\(([\d.]+)\)/) || [0, 0])[1];
         d.language = String(r.language || '').trim().toLowerCase();
         return d;
@@ -111,10 +112,13 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     d.carried = !!d.lead && /carried over/.test(d.lead.assignment_reason);
   }
   const weeks = [...new Set(dots.map(d => d.week).filter(Boolean))].sort();
+  // Partner leads held for the next run show in the last week, where the
+  // partner manager's quota ran out.
+  for (const d of dots) if (d.fate === 'carry') d.week = weeks[weeks.length - 1];
   const allDots = dots;
   if (week) dots = dots.filter(d => d.week === week);
   const leads = dots.filter(d => d.fate === 'lead');
-  const scored = dots.filter(d => d.fate === 'lead' || d.fate === 'low' || d.fate === 'noroom');
+  const scored = dots.filter(d => d.fate === 'lead' || d.fate === 'low' || d.fate === 'noroom' || d.fate === 'carry');
   for (const d of scored) d.tier = tierOf(model, d.score);
   for (const d of leads) { d.cat = categoryOf(d.lead); d.owner = d.lead.owner_rep_id; d.language = d.lead.language; }
   const n = (arr, f) => arr.filter(f).length;
@@ -362,7 +366,7 @@ export function createFlow({ canvas, tooltip, card }) {
       const hh = heap(ds, skipX[j], skipY);
       for (const d of ds) { d.color = 'out'; d.ta = 0.95; }
       const parts = BINS.filter(b => b[3] === which && b[2] <= s && stats.bins[b[0]]);
-      title(skipX[j], skipY - hh - fs(22) - parts.length * fs(15), which === 'clean' ? 'Cleaned out' : 'Not pursued', ds.length, { small: true });
+      title(skipX[j], skipY - hh - fs(22) - parts.length * fs(15), which === 'clean' ? 'Cleaned out' : stats.bins.carry ? 'Not pursued or next week' : 'Not pursued', ds.length, { small: true });
       parts.forEach((b, q) => note(skipX[j], skipY - hh - fs(12) - (parts.length - 1 - q) * fs(15), `${b[1]} ${stats.bins[b[0]]}`, { bold: b[2] === s, size: narrow ? 9.5 : 11.5 }));
     }
 
@@ -740,7 +744,7 @@ export function createFlow({ canvas, tooltip, card }) {
     const name = l ? `${l.first_name} ${l.last_name}` : [raw.first_name, raw.last_name].filter(Boolean).join(' ') || d.ext || d.id;
     const bin = binOf(d), out = bin && bin[2] <= step;
     const rep = l && flow.team.find(t => t.id === l.owner_rep_id);
-    const status = out ? `${bin[3] === 'clean' ? 'Cleaned out' : 'Not pursued'}: ${human(d.reason)}` : step === STEP_NAMES.length - 1 && rep ? `Assigned to ${esc(rep.name)}` : step >= 4 && l ? 'Selected, on its way to a rep' : 'Still in the pool';
+    const status = out ? `${bin[3] === 'clean' ? 'Cleaned out' : d.fate === 'carry' ? 'Next week' : 'Not pursued'}: ${human(d.reason)}` : step === STEP_NAMES.length - 1 && rep ? `Assigned to ${esc(rep.name)}` : step >= 4 && l ? 'Selected, on its way to a rep' : 'Still in the pool';
     const rows = [
       d.tier && step >= 4 ? ['Priority', `<span class="dot ${d.tier}"></span>${TIER_NAME[d.tier]}`] : null,
       d.score != null && step >= 4 ? ['Predicted', `${Math.round(d.score * 100)}% win chance`] : null,

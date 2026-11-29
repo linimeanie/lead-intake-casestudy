@@ -81,22 +81,22 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 - **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per work week, counted by the week the lead arrives in (Monday to Friday; a Saturday or Sunday lead counts for the next week). The data has no "lead closed" events, so a true open count is not possible. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
 - **Batch per week:** selection looks at a whole week's leads at once, which works for a file. Running live every few minutes, the same rule becomes a score threshold per week, set from the expected volume.
 - Reps work Monday to Friday; no public holidays.
-- Partner leads only ever go to the partner manager. She takes the highest scoring ones up to her weekly quota (30); the rest carry over to the next week and compete there, by score, with that week's new partner leads. Their score does not change, because it only uses facts known at intake (channel, stage, phone, service, language), not the lead's age. The reason says `carried over from the week of …` and the report counts them.
+- Partner leads only ever go to the partner manager. She takes the highest scoring ones up to her weekly quota (30); the rest carry over to the next week and compete there, by score, with that week's new partner leads. Their score does not change, because it only uses facts known at intake (channel, stage, phone, service, language), not the lead's age. The reason says `carried over from the week of …` and the report counts them. A lead is never carried past the last week of the data: it goes to rejected.csv as `carried over to next week` and stays in state.json until the next run.
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 335: all 133 hot, 197 medium and 5 partner leads with a low score. Not pursued: 141 low, 62 medium with no rep free that week. Per rep: Ferdinand 56, Moritz 56, Leo 46, Carla 46, Sarah 34, Caro 97 (all partner leads; no hot lead had to queue). 31 partner leads from week 2 did not fit Caro's quota of 30: the best 24 of them are worked in week 3, and 8 (7 of those plus 1 from week 3) in the week of 7 December.
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 335: all 133 hot, 197 medium and 5 partner leads with a low score. Not pursued: 141 low, 62 medium with no rep free that week. Per rep: Ferdinand 56, Moritz 56, Leo 46, Carla 46, Sarah 34, Caro 97 (all partner leads; no hot lead had to queue). 31 partner leads from week 2 did not fit Caro's quota of 30: the best 24 of them are worked in week 3. The 8 that still don't fit (7 of those plus 1 from week 3) are past the last week of the data, so they are carried over to next week: listed in rejected.csv for now and kept in state.json, and the next run assigns them first by score.
 
 Per work week. Weeks are worked out from the file: a week is Monday to Friday, and a lead that arrives on Saturday or Sunday belongs to the next week, so each week bucket runs Saturday to Friday. The first week starts with the first lead, the last one ends with the last lead. Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15, Caro 30.
 
-| Rep | Week 1 (16–20 Nov) | Week 2 (21–27 Nov) | Week 3 (28 Nov – 1 Dec) | Week 4 (from 7 Dec, carried over) |
-|---|---|---|---|---|
-| Ferdinand | 25 | 25 | 6 | |
-| Moritz | 25 | 25 | 6 | |
-| Leo | 20 | 20 | 6 | |
-| Carla | 20 | 20 | 6 | |
-| Sarah | 15 | 15 | 4 | |
-| Caro (partners + queue, quota 30) | 29 | 30 | 30 (24 carried) | 8 (carried) |
+| Rep | Week 1 (16–20 Nov) | Week 2 (21–27 Nov) | Week 3 (28 Nov – 1 Dec) |
+|---|---|---|---|
+| Ferdinand | 25 | 25 | 6 |
+| Moritz | 25 | 25 | 6 |
+| Leo | 20 | 20 | 6 |
+| Carla | 20 | 20 | 6 |
+| Sarah | 15 | 15 | 4 |
+| Caro (partners + queue, quota 30) | 29 | 30 | 30 (24 carried from week 2; 8 more carried over to next week) |
 
 A later file continues the same weeks: the quota already used in a week is kept in `state.json`, so leads from 2 December are counted in week 3 together with the ones from this file.
 

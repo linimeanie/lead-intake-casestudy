@@ -1,12 +1,12 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=28';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=29';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=21';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=22';
 import { renderLearnings } from './learn.js?v=13';
 
 const $ = id => document.getElementById(id);
-const KEY = 'planeco-intake-v10';
+const KEY = 'planeco-intake-v11';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
@@ -227,11 +227,11 @@ const STEP_TEXT = [
   s => ({
     title: 'Keep the best, within quota',
     what: 'Every hot lead stays; medium leads stay while a fitting rep has room this week.',
-    outLabel: 'Not pursued', nextLabel: 'Selected',
-    result: 'Not pursued leads go to rejected.csv, so marketing can nurture them.',
+    outLabel: s.bins.carry ? 'Not pursued or next week' : 'Not pursued', nextLabel: 'Selected',
+    result: 'Not pursued leads go to rejected.csv, so marketing can nurture them.' + (s.bins.carry ? ` ${s.bins.carry} partner lead${s.bins.carry === 1 ? '' : 's'} did not fit Caro’s quota this week: carried over to next week (in rejected.csv for now, assigned first by the next run).` : ''),
     next: 'Sort by language.',
     why: 'A rep’s week is the scarce resource. Filling it with the highest chances first wins the most contracts.',
-    uses: 'Weekly quota per rep, worked week by week, best score first. Partner leads always stay.',
+    uses: 'Weekly quota per rep, worked week by week, best score first. Partner leads always stay, up to Caro’s quota; the rest carry over to next week by score.',
     learn: `${pct(s.leads / s.scored)} of real leads are worth pursuing with this team.`,
   }),
   s => ({
@@ -248,7 +248,7 @@ const STEP_TEXT = [
     title: 'Every lead has a rep',
     what: 'Each selected lead moves into one house.',
     stats: () => [[s.leads, 'Assigned'], [s.partner, 'Partner leads'], [kEur(s.ev), 'Expected value', 'next']],
-    result: 'Hot leads go to the most senior rep who can start first, the rest to whoever has the most room.' + (s.carried ? ` ${s.carried} partner lead${s.carried === 1 ? ' was' : 's were'} carried over from an earlier week because Caro’s quota was full.` : ''),
+    result: 'Hot leads go to the most senior rep who can start first, the rest to whoever has the most room.' + (s.carried ? ` ${s.carried} partner lead${s.carried === 1 ? ' was' : 's were'} carried over from an earlier week because Caro’s quota was full.` : '') + (s.bins.carry ? ` ${s.bins.carry} more partner lead${s.bins.carry === 1 ? '' : 's'} did not fit this week and carr${s.bins.carry === 1 ? 'ies' : 'y'} over to next week.` : ''),
     why: 'Partner leads only ever go to Caro. She takes the highest scoring ones up to her weekly quota of 30; the rest carry over to next week and compete there by score. A hot lead nobody can take goes to her queue, so no hot lead is lost.',
     uses: 'Language, service, weekly quota, absences, Lisbon working hours, seniority.',
     learn: 'Each lead’s reason is in assignment_reason, so every choice can be checked.',

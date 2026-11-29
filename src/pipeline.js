@@ -94,6 +94,15 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   const pending = new Map();
   const add = (wk, lead) => { if (!pending.has(wk)) pending.set(wk, []); pending.get(wk).push(lead); };
   for (const l of imported) add(workWeekOf(l.created_at), l);
+  // Partner leads held back by an earlier run (quota full in its last week).
+  for (const c of state.carry || []) {
+    if (deletedSet.has(c.external_id) || state.leads[c.external_id]) continue;
+    add(c.week, { ...c, created_at: new Date(c.created_at) });
+  }
+  // A lead is never carried past the last week of the data: it is held in
+  // state.json instead, and the next run assigns it (by score, first).
+  const lastWeek = [...pending.keys()].sort().pop();
+  const held = [];
   const crm = [];
   const notPursued = [];
   while (pending.size) {
@@ -109,7 +118,8 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
       const carried = lead.carriedFrom ? { ...lead, created_at: weekStart } : lead;
       if (partner && pm && openDays === 'week' && openCount(state, pm.id, carried.created_at, openDays) >= pm.max) {
         lead.carriedFrom ||= wk;
-        add(addDays(wk, 7), lead);
+        const next = addDays(wk, 7);
+        if (next > lastWeek) held.push({ lead, week: next, from: wk }); else add(next, lead);
         continue;
       }
       const r = route(carried, team, (id, when) => openCount(state, id, openDays === 'week' ? carried.created_at : (when || carried.created_at), openDays), model);
@@ -133,6 +143,15 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   }
   crm.sort((a, b) => a._order - b._order);
   for (const r of crm) delete r._order;
+  // Held partner leads: listed in rejected.csv for now, assigned next run.
+  const heldIds = new Map();
+  for (const { lead, from } of held) {
+    const reason = `carried over to next week: partner quota full, assigned in the next run (${lead.score.toFixed(2)})`;
+    rejected.push({ event_id: lead.event_id, external_id: lead.external_id, reason });
+    heldIds.set(lead.external_id, from);
+    for (const m of lead.merged) { rejected.push({ event_id: '', external_id: m, reason: `carried over to next week (merged into ${lead.external_id})` }); heldIds.set(m, from); }
+  }
+  state.carry = held.map(({ lead, week }) => ({ ...lead, created_at: lead.created_at.getTime(), week }));
   for (const [lead, reason] of notPursued) {
     rejected.push({ event_id: lead.event_id, external_id: lead.external_id, reason });
     for (const m of lead.merged) rejected.push({ event_id: '', external_id: m, reason: `${reason.replace(/ \(.*\)$/, '')} (merged into ${lead.external_id})` });
@@ -152,6 +171,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     not_pursued: { low: notPursued.filter(([, r]) => r.includes('low score')).length, no_room: notPursued.filter(([, r]) => r.includes('no rep with room')).length },
     priority: Object.fromEntries(['hot', 'standard', 'low'].map(t => [t, crm.filter(r => r.assignment_reason.includes(`priority ${t}`)).length])),
     ask_phone: crm.filter(r => r.assignment_reason.includes('(ask for phone)')).length,
+    held: held.length,
     carried: Object.entries(crm.filter(r => r.assignment_reason.includes('carried over')).reduce((a, r) => ({ ...a, [r.work_week]: (a[r.work_week] || 0) + 1 }), {})).sort(),
     per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
     open_days: openDays,
@@ -170,7 +190,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     if (r.external_id && (!idAt.has(r.external_id) || created && !idAt.get(r.external_id).created)) idAt.set(r.external_id, Object.assign(new Date(t), { created }));
   }
   const crmWeek = crm.map(r => r.work_week);
-  const rejWeek = rejected.map(r => { const t = evAt.get(r.event_id) || idAt.get(r.external_id); return t ? workWeekOf(t) : ''; });
+  const rejWeek = rejected.map(r => { if (heldIds.has(r.external_id)) return heldIds.get(r.external_id); const t = evAt.get(r.event_id) || idAt.get(r.external_id); return t ? workWeekOf(t) : ''; });
   const byWeek = [...new Set([...crmWeek, ...rejWeek].filter(Boolean))].sort().map(week => {
     const c = crm.filter((_, i) => crmWeek[i] === week), j = rejected.filter((_, i) => rejWeek[i] === week);
     return { week, crm: c.length, rejected: j.length, crmCsv: toCsv(CRM_COLUMNS, c), rejectedCsv: toCsv(REJECTED_COLUMNS, j) };
@@ -221,6 +241,7 @@ export function reportText(s, state) {
   L.push(`Selected: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} medium (only while a rep had room), ${s.priority.low} low (partner leads only). ${s.ask_phone} have no phone: ask for one first.`);
   L.push(`Not pursued: ${s.not_pursued.low} low score, ${s.not_pursued.no_room} medium score with no rep free that week (listed in rejected.csv).`);
   if (s.carried?.length) L.push(`Partner leads carried over because the partner manager's weekly quota was full (best scores first, the rest next week): ${s.carried.map(([w, k]) => `${k} now worked in the week of ${shortDate(w)}`).join(', ')}.`);
+  if (s.held) L.push(`${s.held} partner lead${s.held === 1 ? '' : 's'} did not fit the partner manager's quota in the last week of the data: carried over to next week, listed in rejected.csv for now and kept in state.json, so the next run assigns ${s.held === 1 ? 'it' : 'them'} first by score.`);
   L.push('');
   L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (work weeks; a Sat/Sun lead counts for the next week):'
     : `Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);

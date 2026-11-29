@@ -210,11 +210,25 @@ test('partner quota: the partner manager takes the best leads up to her quota, t
   assert.equal(r.byWeek.map(w => w.crm).join(), '2,2');
 });
 
+test('partner quota: a lead past the last week of the data is held and assigned by the next run', () => {
+  const smallTeam = teamCsv.replace(/(rep_06,Caro,[^,]*,[^,]*,)30,/, '$11,');
+  const p = (id, o) => ev({ event_id: id, external_id: id, email: id + '@mail.example', first_name: 'P' + id, source: 'partner_api', utm_source: 'partner', ...o });
+  const first = run({ eventsCsv: csvOf([p('a', { project_stage: 'idea' }), p('b', { project_stage: 'rejected_needs_fix', phone: '+491511234561' })]), teamCsv: smallTeam, model, now: new Date('2026-11-28T12:00:00Z') });
+  assert.deepEqual(first.crm.map(c => c.external_id), ['b']);
+  assert.match(first.rejected.find(r => r.external_id === 'a').reason, /^carried over to next week: partner quota full/);
+  assert.equal(first.byWeek.length, 1);
+  assert.match(first.report, /1 partner lead did not fit/);
+  const next = run({ eventsCsv: csvOf([p('c', { occurred_at_utc: '2026-11-24T10:00:00Z', project_stage: 'idea' })]), teamCsv: smallTeam, model, state: first.state, now: new Date('2026-11-28T12:00:00Z') });
+  assert.equal(next.crm.find(c => c.external_id === 'a').assigned_at_lisbon, '2026-11-23 09:00');
+  assert.match(next.rejected.find(r => r.external_id === 'c').reason, /carried over to next week/);
+});
+
 test('partner quota on the case file: never more than the quota in a week, nothing lost', () => {
   const r = run({ eventsCsv: read('data/lead_events.csv'), teamCsv, model, now: new Date('2026-11-28T12:00:00Z') });
   const pm = team.find(t => t.partner), perWeek = {};
   for (const c of r.crm.filter(c => c.owner_rep_id === pm.id)) perWeek[c.work_week] = (perWeek[c.work_week] || 0) + 1;
   assert.ok(Object.values(perWeek).every(n => n <= pm.max), JSON.stringify(perWeek));
+  assert.equal(r.byWeek.length, 3);
   assert.equal(r.byWeek.reduce((a, w) => a + w.crm, 0), r.crm.length);
   assert.equal(r.byWeek.reduce((a, w) => a + w.rejected, 0), r.rejected.length);
 });
