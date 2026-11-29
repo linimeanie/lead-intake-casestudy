@@ -6,7 +6,7 @@ import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=10';
 import { renderLearnings } from './learn.js?v=9';
 
 const $ = id => document.getElementById(id);
-const KEY = 'planeco-intake-v5';
+const KEY = 'planeco-intake-v6';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
