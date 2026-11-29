@@ -28,7 +28,9 @@ async function init() {
   teamCsv = defaultTeamCsv;
   flowView = createFlow({ canvas: $('flow'), tooltip: $('tip') });
   bindUi();
-  if (!last || !lastCsv || !last.summary?.priority) await runSample(); else render();
+  // Memory saved by an older version of the app cannot be reused: start clean.
+  if (last && !last.summary?.priority) { memory = { state: emptyState() }; last = null; lastCsv = null; save(); }
+  if (!last || !lastCsv) await runSample(); else render();
 }
 
 function bindUi() {
