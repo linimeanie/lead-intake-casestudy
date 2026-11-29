@@ -43,7 +43,6 @@
       </div>
       <details class="settings">
         <summary>Memory and settings</summary>
-        <p class="muted small" id="memory"></p>
         <div class="row">
           <label class="check"><input type="checkbox" id="remember" checked> Build on earlier runs</label>
           <button class="link" id="reset">Reset memory</button>
@@ -76,7 +75,6 @@
       </aside>
       <div class="flow-stage">
         <canvas id="flow" aria-label="Every row of the file as a dot, moving through the intake step by step"></canvas>
-        <p class="hint-line">Each little person is one row of the file; each house is a sales rep, coloured by seniority. Hover a person to see what happened to them.</p>
       </div>
     </div>
 
@@ -89,8 +87,7 @@
     <div id="learn-body" class="learn"></div>
   </section>
 
-  <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
 </div>
-<script type="module" src="app/app.js?v=17"></script>
+<script type="module" src="app/app.js?v=18"></script>
 </body>
 </html>

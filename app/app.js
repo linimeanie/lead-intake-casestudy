@@ -102,10 +102,6 @@ function process(text, name) {
 }
 
 function render() {
-  const runs = memory.state.runs || [];
-  $('memory').textContent = runs.length
-    ? `${runs.length} earlier run${runs.length > 1 ? 's' : ''}: ${known(memory.state)} leads known, ${memory.state.seen_events.length} events seen. A new file is checked against these, so nobody is imported twice.`
-    : 'Empty. The next file starts with an empty CRM.';
   $('downloads').hidden = !last;
   $('flow-panel').hidden = !last;
   if (!last) { $('fileinfo').textContent = ''; renderLearnings($('learn-body'), { history, spend, model, last: null, team: parseTeam(parseCsv(teamCsv).rows) }); return; }
