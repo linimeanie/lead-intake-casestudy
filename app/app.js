@@ -6,7 +6,7 @@ import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=8';
 import { renderLearnings } from './learn.js?v=8';
 
 const $ = id => document.getElementById(id);
-const KEY = 'planeco-intake-v3';
+const KEY = 'planeco-intake-v4';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
@@ -90,7 +90,7 @@ function process(text, name) {
   try {
     const od = $('opendays').value;
     const remember = $('remember').checked;
-    const result = run({ eventsCsv: text, teamCsv, model, state: remember ? memory.state : emptyState(), fileName: name, openDays: od === 'none' ? null : Number(od) });
+    const result = run({ eventsCsv: text, teamCsv, model, state: remember ? memory.state : emptyState(), fileName: name, openDays: od === 'none' ? null : od === 'week' ? 'week' : Number(od) });
     memory.state = result.state;
     last = { ...result, ms: Math.round(performance.now() - t0) };
     lastCsv = text;
@@ -206,8 +206,8 @@ const STEP_TEXT = [
   s => ({
     what: 'Every lead lands in exactly one house.',
     why: 'This answers the question: which rep gets which lead?',
-    uses: `Capacity (a lead counts as open for ${s.openDays == null ? 'ever' : s.openDays + ' days'}), absences, Lisbon working hours, and the priority from the score.`,
-    result: 'Among the reps who can start first: hot to the most senior, low away from seniors, the rest to the lowest workload. If nobody has room, the lead goes to Caro as "queue", so no lead is lost.',
+    uses: `Capacity (${s.openDays === 'week' ? 'max_open_leads as a weekly quota, Lisbon weeks' : s.openDays == null ? 'every lead counts forever' : `a lead counts as open for ${s.openDays} days`}), absences, Lisbon working hours, and the priority from the score.`,
+    result: 'Among the reps who can start first: hot to the most senior, low away from seniors, the rest to the lowest workload. When everyone who fits has used their week’s quota, the lead goes to Caro as "queue", so no lead is lost.',
     learn: 'Every lead’s reason is in assignment_reason, so each choice can be checked.',
     extra: `<button class="btn" onclick="document.querySelector('[data-dl=crm]').click()">Download crm_import.csv</button>`,
   }),

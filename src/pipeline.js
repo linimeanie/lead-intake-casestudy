@@ -5,7 +5,7 @@ import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
 import { scoreLead } from './score.js';
 import { parseTeam, route } from './route.js';
-import { isoUtc, lisbonParts } from './time.js';
+import { isoUtc, lisbonParts, lisbonToUtc, weekOf } from './time.js';
 
 export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
   'country', 'language', 'service', 'project_stage', 'source', 'utm_source', 'utm_campaign', 'gclid', 'fbclid',
@@ -14,11 +14,18 @@ export const REJECTED_COLUMNS = ['event_id', 'external_id', 'reason'];
 
 export const emptyState = () => ({ version: 1, runs: [], seen_events: [], people: {}, leads: {}, deleted: [] });
 
-// Open leads of a rep at time t. The data has no "lead closed" events, so by
-// default a lead counts as open for `openDays` days after it was assigned
-// (set openDays to null to count every lead as open forever).
-export const DEFAULT_OPEN_DAYS = 3;
+// Used capacity of a rep at time t. Default ('week'): max_open_leads is a
+// weekly quota, so we count the leads the rep starts on in the same Lisbon
+// week (Mon-Sun). Alternatives: a number n = a lead counts as open for n days;
+// null = every lead counts forever.
+export const DEFAULT_OPEN_DAYS = 'week';
 export function openCount(state, repId, t, openDays = DEFAULT_OPEN_DAYS) {
+  if (openDays === 'week') {
+    const wk = weekOf(t);
+    let n = 0;
+    for (const l of Object.values(state.leads)) if (l.owner === repId && !l.merged_into && weekOf(new Date(l.slot ?? l.at ?? 0)) === wk) n++;
+    return n;
+  }
   const from = openDays == null ? -Infinity : t.getTime() - openDays * 86400000;
   let n = 0;
   for (const l of Object.values(state.leads)) if (l.owner === repId && !l.merged_into && (l.at ?? 0) > from) n++;
@@ -78,7 +85,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   for (const lead of imported) {
     const s = scoreLead(model, lead);
     lead.score = s.score;
-    const r = route(lead, team, id => openCount(state, id, lead.created_at, openDays), model);
+    const r = route(lead, team, (id, when) => openCount(state, id, when || lead.created_at, openDays), model);
     crm.push({
       external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),
       first_name: lead.first_name, last_name: lead.last_name, email: lead.email, phone: lead.phone,
@@ -91,7 +98,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     // ---- 5 State
     const keys = personKeys(lead);
     for (const k of keys) state.people[k] = lead.external_id;
-    state.leads[lead.external_id] = { owner: r.owner, keys, at: lead.created_at.getTime() };
+    state.leads[lead.external_id] = { owner: r.owner, keys, at: lead.created_at.getTime(), slot: slotTime(r.assigned_at) };
     for (const m of lead.merged) state.leads[m] = { owner: r.owner, keys: [], merged_into: lead.external_id };
   }
   for (const id of folded.seenNow) if (!id.startsWith('row:')) state.seen_events.push(id);
@@ -122,6 +129,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   };
 }
 
+const slotTime = s => { const [d, hm] = s.split(' '); const [h, m] = hm.split(':').map(Number); return lisbonToUtc(d, h * 60 + m).getTime(); };
 const lastLeadTime = (leads, now) => (leads.length ? leads[leads.length - 1].created_at : now);
 
 function forget(state, id) {
@@ -157,7 +165,8 @@ export function reportText(s, state) {
   L.push(`Expected value of imported leads: EUR ${s.expected_value.toLocaleString('en-US')}.`);
   L.push(`Priority: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} standard, ${s.priority.low} low (not a senior rep). ${s.ask_phone} leads have no phone: ask for one first.`);
   L.push('');
-  L.push(`Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);
+  L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (Lisbon weeks, Mon-Sun):'
+    : `Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);
   for (const r of s.per_rep) L.push(`  ${r.id} ${r.name.padEnd(10)} ${String(r.this_run).padStart(4)} / ${String(r.open).padStart(4)} / ${r.max}${r.open > r.max ? '  OVER CAPACITY' : ''}`);
   if (s.queue) L.push(`  ${s.queue} leads went to rep_06 as "queue": nobody eligible had capacity or the right language/service.`);
   L.push('');

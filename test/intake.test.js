@@ -124,6 +124,18 @@ test('clean: missing language is read from the message, else assumed German', ()
   assert.equal(out.crm[0].language, 'en');
 });
 
+test('capacity: max_open_leads is a weekly quota per Lisbon week', () => {
+  // Sarah (junior, quota 15) is the only rep for these low leads once seniors are skipped; fill her week.
+  const used = { rep_05: 15 };
+  const r = route({ source: 'web_form', language: 'de', service: 'structural', phone: '+49151', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.03 },
+    team.map(t => t.id === 'rep_04' ? { ...t, max: 0 } : t), id => used[id] || 0, model);
+  assert.notEqual(r.owner, 'rep_05');
+  const out = go(Array.from({ length: 30 }, (_, i) => ev({ event_id: 'w' + i, external_id: 'w' + i, email: `p${i}@mail.example`, language: 'pt', service: 'fire_safety', source: 'web_form' })));
+  const carla = out.crm.filter(r => r.owner_rep_id === 'rep_04').length;
+  assert.equal(carla, 20); // Carla is the only Portuguese speaker; the rest queue
+  assert.equal(out.crm.filter(r => r.assignment_reason.startsWith('queue')).length, 10);
+});
+
 test('score: model learns the obvious signal and ranks better than chance', () => {
   const rows = [];
   for (let i = 0; i < 400; i++) rows.push({ channel: 'a', project_stage: 'p', phone_given: i % 2 ? 'yes' : 'no', service: 's', language: 'de', won: i % 2 && i % 3 ? 1 : 0 });

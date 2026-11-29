@@ -55,4 +55,8 @@ export function addDays(date, n) {
   return d.toISOString().slice(0, 10);
 }
 
+// Monday (Lisbon date) of the week that contains d.
+const WD = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+export function weekOf(d) { const p = lisbonParts(d); return addDays(p.date, -WD[p.weekday]); }
+
 export const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

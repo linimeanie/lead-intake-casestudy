@@ -48,10 +48,10 @@
           <label class="check"><input type="checkbox" id="remember" checked> Build on earlier runs</label>
           <button class="link" id="reset">Reset memory</button>
         </div>
-        <label class="field">A lead counts as open for
+        <label class="field">Capacity (max_open_leads) means
           <select id="opendays">
-            <option value="1">1 day</option><option value="3" selected>3 days</option><option value="5">5 days</option>
-            <option value="7">7 days</option><option value="none">ever (no release)</option>
+            <option value="week" selected>a weekly quota</option><option value="3">open leads, each open for 3 days</option>
+            <option value="7">open leads, each open for 7 days</option><option value="none">open leads, never closed</option>
           </select>
         </label>
         <label class="field">Sales team CSV <input type="file" id="teamfile" accept=".csv,text/csv"></label>
@@ -90,6 +90,6 @@
 
   <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
 </div>
-<script type="module" src="app/app.js?v=10"></script>
+<script type="module" src="app/app.js?v=12"></script>
 </body>
 </html>

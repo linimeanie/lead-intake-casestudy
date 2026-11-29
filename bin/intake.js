@@ -3,7 +3,7 @@
 //   --state <file>   where memory between runs is kept (default: <output_folder>/state.json)
 //   --fresh          ignore earlier runs and start with an empty CRM
 //   --team <file>    sales team CSV (default: data/sales_team.csv)
-//   --open-days <n>  a lead counts against capacity for n days (default 3, 'none' = forever)
+//   --open-days <week|n|none>  capacity: weekly quota (default), a lead counts for n days, or forever
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,10 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const teamPath = flag('--team') || join(root, 'data/sales_team.csv');
 let statePath = flag('--state');
 const openDaysArg = flag('--open-days');
-const openDays = openDaysArg == null ? undefined : /^(none|never|forever)$/i.test(openDaysArg) ? null : Number(openDaysArg);
+const openDays = openDaysArg == null ? undefined : /^(none|never|forever)$/i.test(openDaysArg) ? null : /^week/i.test(openDaysArg) ? 'week' : Number(openDaysArg);
 const [input, outDir = 'output'] = args;
 if (!input || input === '--help' || input === '-h') {
-  console.log('Usage: node bin/intake.js <lead_events.csv> [output_folder] [--state file] [--fresh] [--team file] [--open-days n|none]');
+  console.log('Usage: node bin/intake.js <lead_events.csv> [output_folder] [--state file] [--fresh] [--team file] [--open-days week|n|none]');
   process.exit(input ? 0 : 1);
 }
 statePath ||= join(outDir, 'state.json');

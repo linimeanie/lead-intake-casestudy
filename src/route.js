@@ -43,7 +43,8 @@ export function nextSlot(rep, at) {
 
 const SALES_LEAD = 'rep_06';
 
-// Assign one lead. `openOf(rep_id)` returns that rep's open leads right now.
+// Assign one lead. `openOf(rep_id, when)` returns how much of that rep's
+// capacity is used at `when` (the time the rep would start on this lead).
 export function route(lead, team, openOf, model) {
   const at = lead.created_at;
   const partnerManager = team.find(r => r.partner) || team.find(r => r.id === SALES_LEAD);
@@ -59,7 +60,8 @@ export function route(lead, team, openOf, model) {
 
   // Rule 2: partner leads always go to the partner manager.
   if (lead.source === 'partner_api' && partnerManager) {
-    const over = openOf(partnerManager.id) >= partnerManager.max ? ' (over capacity)' : '';
+    const pmAt = (nextSlot(partnerManager, at) || { at }).at;
+    const over = openOf(partnerManager.id, pmAt) >= partnerManager.max ? ' (over capacity)' : '';
     return give(partnerManager, `partner_api -> partner manager${over}`);
   }
 
@@ -69,7 +71,8 @@ export function route(lead, team, openOf, model) {
   const fit = team.filter(r => r !== partnerManager && r.languages.includes(lead.language) && r.services.includes(lead.service));
   if (!fit.length) return give(salesLead, `queue: no rep for ${need}`);
   // Rule 3: capacity (absences are handled by nextSlot).
-  const free = fit.filter(r => openOf(r.id) < r.max);
+  const startOf = r => (nextSlot(r, at) || { at }).at;
+  const free = fit.filter(r => openOf(r.id, startOf(r)) < r.max);
   if (!free.length) return give(salesLead, `queue: all reps for ${need} are at capacity`);
   // Rule 4: whoever can start soonest (working now beats starting later).
   const slots = free.map(r => ({ r, s: nextSlot(r, at) })).filter(x => x.s);
@@ -92,7 +95,7 @@ export function route(lead, team, openOf, model) {
     if (others.length) { why = 'low score -> not a senior rep'; pool = others; }
   }
   // Rule 3: fair distribution, the rep with the fewest open leads.
-  pool.sort((a, b) => openOf(a.id) / a.max - openOf(b.id) / b.max || a.id.localeCompare(b.id));
+  pool.sort((a, b) => openOf(a.id, startOf(a)) / a.max - openOf(b.id, startOf(b)) / b.max || a.id.localeCompare(b.id));
   return give(pool[0], `${need}; ${why}`);
 }
 

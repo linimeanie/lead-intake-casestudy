@@ -18,7 +18,7 @@ Run it again later with a new file and the same output folder: people already im
 | `--fresh` | ignore earlier runs, start with an empty CRM |
 | `--state <file>` | keep the memory somewhere else (default `<output>/state.json`) |
 | `--team <file>` | a different sales team CSV (default `data/sales_team.csv`) |
-| `--open-days <n\|none>` | how long a lead counts against a rep's capacity (default 3) |
+| `--open-days <week\|n\|none>` | capacity as a weekly quota (default), or a lead counts as open for n days, or forever |
 
 Other commands:
 
@@ -77,13 +77,13 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 `state.json` holds seen event ids, normalised email/phone of imported people, and owner + time of each lead. GDPR deletions keep only the id.
 
 ## Assumptions
-- **Open leads:** the data has no "lead closed" events. A lead counts against a rep's capacity for 3 days after it arrives (`--open-days`). If leads stayed open forever, every rep would be full after about three days (about 40 leads arrive per day; the team holds 135), and 336 of 538 leads would go to the queue.
+- **Capacity is a weekly quota:** `max_open_leads` is how many leads a rep takes per Lisbon week (Mon–Sun), counted by the week the rep starts on the lead (a Saturday lead assigned on Monday counts for the new week). The data has no "lead closed" events, so a true open count is not possible. On the case file every rep fills their quota and 181 of 538 leads go to the queue (Caro): the team is too small for ~270 leads a week, and the report shows it. Other readings stay available: `--open-days 3` (a lead counts as open for 3 days) or `--open-days none`.
 - Reps work Monday to Friday; no public holidays.
 - Partner leads go to the partner manager even when she is at capacity ("always" in the brief). The report flags it.
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 35 to the queue. Priority: 133 hot, 259 standard, 146 low; 169 leads without a phone.
+648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 181 to the queue (weekly quota; 35 with `--open-days 3`). Priority: 133 hot, 259 standard, 146 low; 169 leads without a phone.
 
 ## Before production
 - Read events from the source and write to the CRM API instead of files; mark events as seen only after the CRM accepted them, so a crash means a retry, not a lost lead.
