@@ -9,7 +9,16 @@ import { workWeekOf, parseUtc, lisbonParts, addDays } from '../src/time.js';
 const FACE = ['DGGDGGDG', 'GLGGGLGG', 'GWKGGWKG', 'GWKGGWKG', 'GGGGGGGG', 'GPKGGKPG', 'GGGKKGGG', 'DGGGGGGD'];
 const FACE_COL = { G: '#6cc04a', D: '#4f9a36', L: '#9be07a', W: '#ffffff', K: '#26304a', P: '#f29bb0' };
 const avatar = `<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">${FACE.map((row, y) => [...row].map((ch, x) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${FACE_COL[ch]}"/>`).join('')).join('')}</svg>`;
-const lina = text => `<div class="lina">${avatar}<div class="msg"><div class="who">Lina <small>thinking out loud</small></div><p>${text}</p></div></div>`;
+// Klaus: brown hair, glasses and a beard.
+const FACE2 = ['HHHHHHHH', 'HHHHHHHH', 'HSSSSSSH', 'SKWKKWKS', 'SSSSSSSS', 'SSSNNSSS', 'SBSSSSBS', 'SBBBBBBS'];
+const FACE2_COL = { H: '#6b4423', S: '#f0c9a4', K: '#2a2f45', W: '#dff1fb', N: '#d9a882', B: '#7a5130' };
+const pixels = (rows, col) => `<svg viewBox="0 0 8 8" shape-rendering="crispEdges" aria-hidden="true">${rows.map((row, y) => [...row].map((ch, x) => `<rect x="${x}" y="${y}" width="1" height="1" fill="${col[ch]}"/>`).join('')).join('')}</svg>`;
+const AV = { Lina: avatar, Klaus: pixels(FACE2, FACE2_COL) };
+const ROLE = { Lina: 'growth', Klaus: 'sales' };
+// A comment from a colleague: 1 to 3 sentences on what a number means.
+const say = (who, text) => `<div class="lina">${AV[who]}<div class="msg"><div class="who">${who} <small>${ROLE[who]}</small></div><p>${text}</p></div></div>`;
+const kpi = (label, value, unit, note, missing) => `<div class="kpi${missing ? ' missing' : ''}"><small>${label}</small><b>${value}${unit ? `<i>${unit}</i>` : ''}</b><span>${note}</span></div>`;
+const pair = (a, b) => `<div class="pair">${[a, b].map(([v, l]) => `<div><b>${v}</b><small>${l}</small></div>`).join('<span class="vs">vs</span>')}</div>`;
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const pct = (v, d = 0) => (v * 100).toFixed(d) + '%';
@@ -123,62 +132,128 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
   })();
   const leadOptions = [...crm].sort((a, b) => b.lead_score - a.lead_score);
 
+  const ch = groups[2][1], len = groups[7][1];
+  const insights = [
+    { title: 'Leads with a real problem buy', data: pair([pct(G.stage[0].rate), 'Application rejected'], [pct(G.stage[G.stage.length - 1].rate), 'Just an idea']), rows: G.stage,
+      why: 'Project stage is the strongest signal in the score. Urgent leads get a senior rep.' },
+    { title: 'Some sources bring better leads', data: pair([pct(ch[0].rate), L(ch[0].k)], [pct(ch[ch.length - 1].rate), L(ch[ch.length - 1].k)]), rows: ch,
+      why: 'The channel goes into the score. Where to spend is a marketing question.' },
+    { title: 'A phone number doubles the odds', data: pair([pct(G.phone[0].rate), 'Phone given'], [pct(G.phone[1].rate), 'No phone']), rows: G.phone,
+      why: 'Leads without a phone are flagged "ask for phone", so the rep starts there.' },
+    { title: 'Calling fast wins more', data: pair([pct(G.speed[0].rate), 'Called within 15 min'], [pct(G.speed[G.speed.length - 1].rate), 'After 4 hours']), rows: G.speed,
+      why: 'Speed is only known after routing, so it is not in the score. Routing sends leads to a rep who is working now.' },
+    { title: 'Service and language: small effects', data: pair([pct(groups[4][1][0].rate), L(groups[4][1][0].k)], [pct(groups[4][1][groups[4][1].length - 1].rate), L(groups[4][1][groups[4][1].length - 1].k)]), rows: groups[4][1],
+      why: 'Both stay in the score with small weights. Portuguese has only 90 past leads, so it is read with care.' },
+    { title: 'Weekend and message length don’t matter', data: pair([pct(G.weekend[0].rate, 1), 'Weekend'], [pct(G.weekend[1].rate, 1), 'Weekday']), rows: len,
+      why: 'Both are left out of the score, so they add no noise.' },
+  ];
+  const CRIT = [['project_stage', 'An urgent problem buys; an idea rarely does.'], ['channel', 'Where a lead comes from says how serious it is.'], ['phone_given', 'A phone number means they want a call.'], ['service', 'Small effect on the chance, bigger on the contract value.'], ['language', 'Small effect; few past leads in English or Portuguese.']];
+  const REF = { project_stage: 'Planning', channel: 'Google', phone_given: 'Yes', service: 'Structural', language: 'German' };
+  // Score distribution of all real leads in the file, in 2-point bins.
+  const binW = 0.02, top = Math.max(0.3, Math.ceil(Math.max(0, ...allScores) / binW) * binW);
+  const hist = Array.from({ length: Math.round(top / binW) }, (_, j) => ({ from: j * binW, n: allScores.filter(v => v >= j * binW - 1e-9 && v < (j + 1) * binW - 1e-9).length }));
+  const hmax = Math.max(1, ...hist.map(h => h.n));
+  const chainD = [
+    ['Historical data', `${n(rows.length)} leads`, '#a-perf'], ['Business insights', `${insights.length} findings`, '#a-good'], ['Scoring criteria', `${factors.length} weights`, '#a-score'],
+    ['New leads', last ? `${n(allScores.length)} scored` : 'no file yet', '#a-apply'], ['Prioritisation', last ? `${tierCount('hot')} hot · ${tierCount('standard')} medium` : '–', '#a-apply'],
+  ];
+
   el.innerHTML = `
-  <div class="panel learn-intro">
-    <h2>What past leads teach us, and how it scores new ones</h2>
-    <p class="muted">Every number here is computed from <code>historical_leads.csv</code> (3,200 leads) and <code>ad_spend.csv</code>. The same weights score each lead in the file you upload.</p>
-    <ol class="chain">${chain.map(([t, v, href], i) => `<li>${href ? `<a href="${href}">` : '<span>'}<small>${i + 1} · ${t}</small><b>${esc(v)}</b>${href ? '</a>' : '</span>'}</li>`).join('')}</ol>
-  </div>
+  <header class="learn-head">
+    <h2>What 3,200 past leads teach us, and how that scores new ones</h2>
+    <p class="muted">From <code>historical_leads.csv</code> and <code>ad_spend.csv</code>. The same weights score every lead in the file you upload.</p>
+  </header>
 
   <section class="panel" id="a-perf">
-    <h2>1 · How past leads performed</h2>
-    <div class="kpis">${kpis.map(([t, v, s, missing]) => `<div class="kpi${missing ? ' missing' : ''}"><small>${t}</small><b>${v}</b><span>${s}</span></div>`).join('')}</div>
-    <h3>Campaigns</h3>
-    <p class="muted small">Win rate over all past leads. Cost per contract uses only Aug to Oct 2026, the months with spend data: spend ÷ contracts won from leads created in those months.</p>
-    <div class="tbl plain"><table class="camp"><thead><tr><th>Campaign</th><th>Channel</th><th class="num">Leads</th><th>Win rate</th><th class="num">Avg contract</th><th class="num">Spend</th><th class="num">Cost per contract</th></tr></thead><tbody>
-      ${camps.map(c => `<tr><td>${esc(c.campaign.replace(/_/g, ' '))}</td><td>${L(c.channel)}</td><td class="num">${n(c.n)}</td>
-        <td><span class="bar" title="${pct(c.rate, 1)} of ${n(c.n)} leads won"><i style="width:${(c.rate / maxRate * 100).toFixed(1)}%"></i></span> ${pct(c.rate, 1)}</td>
-        <td class="num">${eur(c.value)}</td><td class="num">${c.cost ? eur(c.cost) : '–'}</td><td class="num">${c.cpc ? eur(c.cpc) : '–'}</td></tr>`).join('')}
-    </tbody></table></div>
-    ${lina(`Okay, look at the spread here. ${esc(c1.campaign.replace(/_/g, ' '))} wins ${pct(c1.rate, 1)} of its leads, ${esc(cN.campaign.replace(/_/g, ' '))} only ${pct(cN.rate, 1)}. And a contract costs us ${eur(cheap.cpc)} via ${esc(cheap.campaign.replace(/_/g, ' '))} but ${eur(dear.cpc)} via ${esc(dear.campaign.replace(/_/g, ' '))}. Where to spend is marketing's call, not intake's. But if the source alone tells us this much about a lead, it has to go into the score. So it does.`)}
+    <small class="overline">A · Historical lead performance</small>
+    <h2>How past leads performed</h2>
+    <div class="kpis">
+      ${kpi('Past leads', n(rows.length), '', `${month(dates[0])} to ${month(dates[dates.length - 1])}`)}
+      ${kpi('Contracts won', n(won.length), '', 'Leads that signed a contract')}
+      ${kpi('Conversion rate', (base * 100).toFixed(1), '%', 'Past leads that became contracts')}
+      ${kpi('Average contract', eur(mean(values)), '', `Median ${eur(median(values))}`)}
+      ${kpi('Time to contract', 'Not in data', '', 'The history has no contract date', true)}
+    </div>
+    ${say('Klaus', 'We can’t say how long a deal takes, because nobody recorded the contract date. What we do have is how fast we first called, and that turns out to matter a lot.')}
+    <details class="more"><summary>More numbers: first contact, contract sizes, campaigns</summary>
+      <div class="kpis small">
+        ${kpi('First contact, median', mins(median(speedAll)), '', `Average ${mins(mean(speedAll))}`)}
+        ${kpi('Fastest / slowest', mins(Math.min(...speedAll)), '', `Slowest ${mins(Math.max(...speedAll))}`)}
+        ${kpi('Won vs lost, median', mins(median(speedWon)), '', `Lost leads: ${mins(median(speedLost))}`)}
+        ${kpi('Contract range', eur(Math.min(...values)), '', `Up to ${eur(Math.max(...values))}`)}
+      </div>
+      <h3>Campaigns</h3>
+      <p class="muted small">Win rate over all past leads. Cost per contract uses Aug to Oct 2026 only, the months with spend data.</p>
+      <div class="tbl plain"><table class="camp"><thead><tr><th>Campaign</th><th>Channel</th><th class="num">Leads</th><th>Win rate</th><th class="num">Avg contract</th><th class="num">Spend</th><th class="num">Cost per contract</th></tr></thead><tbody>
+        ${camps.map(c => `<tr><td>${esc(c.campaign.replace(/_/g, ' '))}</td><td>${L(c.channel)}</td><td class="num">${n(c.n)}</td>
+          <td><span class="cell-bar"><span class="bar" title="${pct(c.rate, 1)} of ${n(c.n)} leads won"><i style="width:${(c.rate / maxRate * 100).toFixed(1)}%"></i></span><span class="num">${pct(c.rate, 1)}</span></span></td>
+          <td class="num">${eur(c.value)}</td><td class="num">${c.cost ? eur(c.cost) : '–'}</td><td class="num">${c.cpc ? eur(c.cpc) : '–'}</td></tr>`).join('')}
+      </tbody></table></div>
+      ${say('Lina', `A contract from ${esc(cheap.campaign.replace(/_/g, ' '))} costs a fraction of one from ${esc(dear.campaign.replace(/_/g, ' '))}. That’s a budget question for marketing, not for intake.`)}
+    </details>
   </section>
 
   <section class="panel" id="a-good">
-    <h2>2 · What makes a good lead</h2>
-    <p class="muted">Win rate by each signal we have. The line marks the average, ${pct(base, 1)}. Signals marked <span class="pill">in the score</span> are what we know at intake and that make a difference.</p>
-    <div class="groups">${groups.map(([title, g, note, used]) => `<div class="group"><h3>${title} ${used ? '<span class="pill">in the score</span>' : '<span class="pill off">not used</span>'}</h3>
-      ${g.map(x => barRow(x, base)).join('')}<p class="small muted">${note}</p></div>`).join('')}</div>
-    ${lina(`Stage is the big one: ${pct(G.stage[0].rate)} win when an application got rejected, ${pct(G.stage[G.stage.length - 1].rate)} when it's just an idea. Makes sense, a rejected permit is a real problem with a deadline. A phone number roughly doubles the odds (${pct(G.phone[0].rate)} vs ${pct(G.phone[1].rate)}). Weekend vs weekday? ${pct(G.weekend[0].rate, 1)} vs ${pct(G.weekend[1].rate, 1)}, basically nothing, same with message length. So those stay out, no point feeding noise into the score. Speed is interesting: ${pct(G.speed[0].rate)} within 15 minutes, ${pct(G.speed[G.speed.length - 1].rate)} after 4 hours. We only know it after routing, so it can't be in the score. It has to live in the routing instead: whoever is working right now gets the lead.`)}
-    <div class="limits"><b>Not in the data, so not used:</b> company size, industry, location (the history has no postcode), time to contract. To learn from them, the CRM would need to record them first.</div>
+    <small class="overline">B · What did we learn?</small>
+    <h2>Six findings, and what they mean for sales</h2>
+    <div class="insights">${insights.map((x, i) => `<article class="insight">
+      <small class="overline muted">Finding ${i + 1}</small>
+      <h3>${x.title}</h3>
+      ${x.data}
+      <p><b>Why it matters</b> ${x.why}</p>
+    </article>`).join('')}</div>
+    ${say('Lina', 'The surprise for me is the weekend. People assume weekend leads are just browsing, but they win as often as weekday leads, so we don’t push them down.')}
+    ${say('Klaus', 'Speed is the one we control. A lead called within 15 minutes wins almost three times as often as one that waits half a day, so the routing sends it to whoever is at their desk.')}
+    <details class="more"><summary>All signals in detail</summary>
+      <p class="muted small">Win rate by each signal. The line marks the average, ${pct(base, 1)}.</p>
+      <div class="groups">${groups.map(([title, g, note, used]) => `<div class="group"><h3>${title} ${used ? '<span class="pill">in the score</span>' : '<span class="pill off">not used</span>'}</h3>
+        ${g.map(x => barRow(x, base)).join('')}<p class="small muted">${note}</p></div>`).join('')}</div>
+      <div class="limits"><b>Not in the data, so not used:</b> company size, industry, location (the history has no postcode), time to contract.</div>
+    </details>
   </section>
 
   <section class="panel" id="a-score">
-    <h2>3 · The score: transparent, not a black box</h2>
-    <p>Start from a typical lead: Google, planning stage, phone given, structural, German. It won <b>${pct(baseP)}</b> of the time. Each signal that differs multiplies the odds by its factor. The factors come from a logistic regression on all 3,200 past leads; tested on the newest 30% it ranks leads well (AUC ${model.check.test_auc}; 0.5 is a coin flip).</p>
-    <div class="factors">${factors.map(f => factorRow(f, maxLog)).join('')}</div>
-    <p class="small muted">Left of the middle lowers the chance, right raises it. ×1.00 means no effect.</p>
-    <h3>From score to action</h3>
-    <div class="tbl plain"><table class="tiers"><thead><tr><th>Priority</th><th>Rule</th><th class="num">Share of past leads</th><th class="num">Actually won</th><th>What happens</th></tr></thead><tbody>
-      <tr><td><span class="dot hot"></span><b>Hot</b></td><td>${pct(T.hot.from)} or more</td><td class="num">${pct(T.hot.share)}</td><td class="num">${pct(T.hot.win_rate)}</td><td>Always pursued. Most senior rep who can start first; call the same day. If nobody has room: Caro's queue.</td></tr>
-      <tr><td><span class="dot standard"></span><b>Medium</b></td><td>${pct(T.standard.from)} to ${pct(T.hot.from)}</td><td class="num">${pct(T.standard.share)}</td><td class="num">${pct(T.standard.win_rate)}</td><td>Pursued only while a fitting rep has quota left that week, best first. Otherwise not pursued.</td></tr>
-      <tr><td><span class="dot low"></span><b>Low</b></td><td>under ${pct(T.standard.from)}</td><td class="num">${pct(T.low.share)}</td><td class="num">${pct(T.low.win_rate)}</td><td>Not pursued (partner leads excepted). Listed in rejected.csv for nurturing.</td></tr>
-    </tbody></table></div>
-    <ul class="rules">
-      <li><b>Needs more information:</b> no phone number. Missing a phone cuts the odds to ×${model.odds['phone_given=no']}; the reason says "ask for phone", so the rep starts there.</li>
-      <li><b>Excluded:</b> low leads (won ${pct(T.low.win_rate)}, about ${eur(T.low.win_rate * model.value_overall)} expected each) and medium leads that don't fit a rep's week. A rep's hour is worth more on a hot lead (won ${pct(T.hot.win_rate)}). They are not deleted: rejected.csv lists them as "not pursued".</li>
-      <li><b>Expected value</b> = win chance × average won contract for the service (${Object.entries(model.value_by_service).map(([k, v]) => `${L(k).toLowerCase()} ${eur(v)}`).join(', ')}).</li>
-    </ul>
-    ${lina(`So what does the score actually buy us? Hot leads won ${pct(T.hot.win_rate)}, low ones ${pct(T.low.win_rate)}. That's about ${Math.round(T.hot.win_rate / T.low.win_rate)} times more. A rep has 15 to 25 slots a week, so every slot spent on a low lead is a hot one we didn't call. That's why low is out and medium only gets in while there's room. I'd rather call fewer leads properly than everyone badly.`)}
+    <small class="overline">C · Lead scoring</small>
+    <h2>How the findings become a score</h2>
+    <div class="formula">
+      <div><small>Start</small><b>${pct(baseP)}</b><span>A typical lead: Google, planning, phone given, structural, German</span></div>
+      <i>×</i>
+      <div><small>Each signal</small><b>factor</b><span>Multiplies the odds; ×1.00 means no effect</span></div>
+      <i>=</i>
+      <div><small>Result</small><b>win chance</b><span>Then a priority: hot, medium or low</span></div>
+    </div>
+    <div class="criteria">${CRIT.map(([k, why]) => { const fs = factors.filter(f => f.k === k); return fs.length ? `<div class="crit">
+      <div class="crit-head"><h3>${L(k)}</h3><p>${why} <span class="muted">Compared with ${REF[k]} (×1.00).</span></p></div>
+      <div>${fs.map(f => factorRow(f, maxLog, true)).join('')}</div></div>` : ''; }).join('')}</div>
+    <h3>What happens to each priority</h3>
+    <div class="tiers-cards">${[['hot', 'Hot', `${pct(T.hot.from)} or more`, 'Always pursued. The most senior rep who can start first.'], ['standard', 'Medium', `${pct(T.standard.from)} to ${pct(T.hot.from)}`, 'Pursued while a fitting rep has quota left that week.'], ['low', 'Low', `under ${pct(T.standard.from)}`, 'Not pursued, except partner leads. Listed for nurturing.']].map(([k, name, rule, what]) => `<div class="tier-card ${k}">
+      <div class="tier-top"><span class="dot ${k}"></span><b>${name}</b><small>${rule}</small></div>
+      <div class="tier-nums"><div><b>${pct(T[k].win_rate)}</b><small>won in the past</small></div><div><b>${pct(T[k].share)}</b><small>of past leads</small></div></div>
+      <p>${what}</p></div>`).join('')}</div>
+    ${say('Lina', 'This is the whole case for skipping low leads. A rep has 15 to 25 slots a week, and a hot lead is about seven times more likely to sign.')}
+    <details class="more"><summary>Method and rules</summary>
+      <ul class="rules">
+        <li><b>Model:</b> logistic regression on all ${n(rows.length)} past leads. Trained on the oldest 70% and tested on the newest 30%, it ranks leads well (AUC ${model.check.test_auc}; 0.5 is a coin flip).</li>
+        <li><b>Needs more information:</b> no phone number cuts the odds to ×${model.odds['phone_given=no']}; the reason says "ask for phone".</li>
+        <li><b>Expected value</b> = win chance × average won contract for the service (${Object.entries(model.value_by_service).map(([k, v]) => `${L(k).toLowerCase()} ${eur(v)}`).join(', ')}).</li>
+        <li><b>Not used:</b> response speed (known only after routing), weekend, message length, ad spend (a cost, not lead quality).</li>
+      </ul>
+    </details>
   </section>
 
   <section class="panel" id="a-apply">
-    <h2>4 · Applied to the file you uploaded</h2>
+    <small class="overline">D · Applied to new leads</small>
+    <h2>From history to today’s priorities</h2>
+    <ol class="chain">${chainD.map(([t, v, href]) => `<li><a href="${href}"><small>${t}</small><b>${esc(v)}</b></a></li>`).join('')}</ol>
     ${last ? `
     <div class="apply">
       <div>
-        <h3>Priority of all real leads in this file vs the past</h3>
+        <h3>Scores of the leads in this file</h3>
+        <div class="hist" role="img" aria-label="Number of leads per score band">${hist.map(h => `<span class="${tierOf(model, h.from + 1e-6)}" style="height:${(h.n / hmax * 100).toFixed(1)}%" title="${pct(h.from)} to ${pct(h.from + binW)}: ${h.n} leads"></span>`).join('')}</div>
+        <div class="hist-axis"><span style="left:0">0%</span><span style="left:${(T.standard.from / top * 100).toFixed(1)}%">${pct(T.standard.from)}</span><span style="left:${(T.hot.from / top * 100).toFixed(1)}%">${pct(T.hot.from)}</span><span style="left:100%">${pct(top)}</span></div>
+        <div class="legend-row"><span><span class="dot low"></span>Low</span><span><span class="dot standard"></span>Medium</span><span><span class="dot hot"></span>Hot</span></div>
+        <h3>Priority mix: this file vs the past</h3>
         ${['hot', 'standard', 'low'].map(k => { const c = fileTier(k); return `<div class="cmp"><span><span class="dot ${k}"></span>${{ hot: 'Hot', standard: 'Medium', low: 'Low' }[k]}</span><span class="bar" title="${c} leads"><i class="${k}" style="width:${(c / allScores.length * 100).toFixed(1)}%"></i></span><b>${pct(c / allScores.length)}</b><small>past ${pct(T[k].share)}</small></div>`; }).join('')}
-        <p class="small muted">A mix close to the past means the file looks like the leads the score learned from.</p>
       </div>
       <div>
         <h3>Why did this lead get its score?</h3>
@@ -186,13 +261,17 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
         <div id="explain-out"></div>
       </div>
     </div>
+    ${say('Klaus', `The mix looks like the past, so the score should hold for this file. That matters, because a strange mix would mean the leads changed and the weights need a refresh.`)}
     <h3>Expected value per week</h3>
-    <p class="muted small">Expected value = win chance × average won contract for the service, summed over the leads each rep gets. Weeks run Monday to Friday; weekend leads count for the next week. It is an estimate from past win rates and contract sizes, not booked revenue.</p>
-    <div class="tbl plain"><table class="ev"><thead><tr><th>Rep</th>${money.weeks.map(w => `<th class="num">${esc(money.label[w].name)}<br><small>${esc(money.label[w].days)}</small></th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
-      ${money.reps.map(r => `<tr><td>${esc(r.name)}</td>${money.weeks.map(w => `<td class="num">${r.byWeek[w] ? eur(r.byWeek[w]) : '–'}</td>`).join('')}<td class="num"><b>${eur(r.total)}</b></td></tr>`).join('')}
-      <tr class="sum"><td><b>All reps</b></td>${money.weeks.map(w => `<td class="num"><b>${eur(money.week[w])}</b></td>`).join('')}<td class="num"><b>${eur(money.total)}</b></td></tr>
-    </tbody></table></div>
-    ${lina(`This file has ${pct(fileTier('hot') / allScores.length)} hot leads, the past had ${pct(T.hot.share)}. Close enough, so I trust the score here. If we work the selected leads, we can expect roughly ${eur(money.total)} in contracts, about ${eur(money.full)} in a full week. That's a ballpark, not a forecast: it assumes we win as often as before, and how fast we call still moves it.`)}` : '<p class="muted">Upload a file on the Intake tab to see how its leads are scored.</p>'}
+    <div class="kpis small">${money.weeks.map(w => kpi(`${money.label[w].name} · ${money.label[w].days}`, eur(money.week[w]), '', `${n(crm.filter(r => workWeekOf(parseUtc(r.created_at_utc)) === w).length)} leads assigned`)).join('')}${kpi('All weeks', eur(money.total), '', 'Win chance × average contract')}</div>
+    <details class="more"><summary>Per rep and week</summary>
+      <p class="muted small">Expected value = win chance × average won contract for the service. An estimate from past win rates and contract sizes, not booked revenue.</p>
+      <div class="tbl plain"><table class="ev"><thead><tr><th>Rep</th>${money.weeks.map(w => `<th class="num">${esc(money.label[w].name)}<br><small>${esc(money.label[w].days)}</small></th>`).join('')}<th class="num">Total</th></tr></thead><tbody>
+        ${money.reps.map(r => `<tr><td>${esc(r.name)}</td>${money.weeks.map(w => `<td class="num">${r.byWeek[w] ? eur(r.byWeek[w]) : '–'}</td>`).join('')}<td class="num"><b>${eur(r.total)}</b></td></tr>`).join('')}
+        <tr class="sum"><td><b>All reps</b></td>${money.weeks.map(w => `<td class="num"><b>${eur(money.week[w])}</b></td>`).join('')}<td class="num"><b>${eur(money.total)}</b></td></tr>
+      </tbody></table></div>
+    </details>
+    ${say('Lina', 'Read these as a ballpark, not a forecast. They assume we win as often as before, and how fast we call can still move them.')}` : '<p class="muted">Upload a file on the Intake tab to see how its leads are scored.</p>'}
   </section>`;
 
   const pick = el.querySelector('#explain-pick');
@@ -223,9 +302,9 @@ function barRow(x, base) {
     <span class="bar"><i style="width:${w.toFixed(1)}%"></i><em style="left:${mark.toFixed(1)}%"></em></span><b>${pct(x.rate)}</b><small>${n(x.n)}</small></div>`;
 }
 
-function factorRow(f, maxLog) {
+function factorRow(f, maxLog, short = false) {
   const half = Math.abs(f.w) / maxLog * 50;
   const style = f.w >= 0 ? `left:50%;width:${half}%` : `left:${50 - half}%;width:${half}%`;
-  return `<div class="frow" title="odds ×${f.odds.toFixed(2)}"><span class="bl">${L(f.k)}: <b>${L(f.v)}</b></span>
+  return `<div class="frow" title="odds ×${f.odds.toFixed(2)}"><span class="bl">${short ? `<b>${L(f.v)}</b>` : `${L(f.k)}: <b>${L(f.v)}</b>`}</span>
     <span class="fbar"><i class="${f.w >= 0 ? 'up' : 'down'}" style="${style}"></i><em></em></span><b class="${f.w >= 0 ? 'up' : 'down'}">×${f.odds.toFixed(2)}</b></div>`;
 }

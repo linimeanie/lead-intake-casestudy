@@ -9,6 +9,21 @@ import { parseUtc, lisbonParts, workWeekOf, addDays } from '../src/time.js';
 const lisbonDate = t => lisbonParts(t).date;
 
 export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Score', 'Select', 'Language', 'Assign'];
+// The six phases of the process; each step belongs to one.
+export const PHASES = [['Incoming', [0]], ['Data cleaning', [1, 2, 3]], ['Qualification', [4]], ['Prioritisation', [5]], ['Assignment', [6]], ['Final allocation', [7]]];
+
+// How the pool changes at each step: how many come in, how many leave and why,
+// how many move on. The pool only ever shrinks or gets sorted.
+export function stageCounts(f) {
+  const out = s => BINS.filter(b => b[2] === s).map(([k, label]) => [label, f.stats.bins[k]]).filter(([, v]) => v);
+  let pool = f.stats.events;
+  return STEP_NAMES.map((_, s) => {
+    const parts = out(s), gone = parts.reduce((a, [, v]) => a + v, 0);
+    const r = { in: pool, out: gone, parts, next: pool - gone };
+    pool -= gone;
+    return r;
+  });
+}
 
 // [fate, label, step it leaves at, skip]
 const BINS = [

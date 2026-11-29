@@ -2,8 +2,8 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=14';
-import { renderLearnings } from './learn.js?v=10';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=15';
+import { renderLearnings } from './learn.js?v=12';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v8';
@@ -116,7 +116,7 @@ function render() {
   if (!all.weeks.includes(curWeek) && curWeek !== 'all') curWeek = all.weeks[0] || 'all';
   renderWeekTabs(all);
   flowData = curWeek === 'all' ? all : buildFlow(lastCsv, last, team, model, curWeek);
-  $('flow-steps').innerHTML = STEP_NAMES.map((nm, i) => `<li><button data-s="${i}"><span>${i + 1}</span>${nm}</button></li>`).join('');
+  $('flow-steps').innerHTML = PHASES.map(([ph, steps]) => `<div class="phase"><small>${ph}</small><div class="chips">${steps.map(i => `<button data-s="${i}"><span>${i + 1}</span>${STEP_NAMES[i]}</button>`).join('')}</div></div>`).join('');
   flowView.load(flowData);
   goStep(0);
   renderLearnings($('learn-body'), { history, spend, model, last, team });
@@ -144,9 +144,17 @@ function goStep(i) {
   i = Math.max(0, Math.min(STEP_NAMES.length - 1, i));
   flowView.go(i);
   for (const b of $('flow-steps').querySelectorAll('button')) { b.setAttribute('aria-current', +b.dataset.s === i ? 'step' : 'false'); b.classList.toggle('done', +b.dataset.s < i); }
-  const t = STEP_TEXT[i](flowData.stats);
+  const cur = $('flow-steps').querySelector(`[data-s="${i}"]`), bar = $('flow-steps');
+  if (cur && bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: cur.offsetLeft - bar.clientWidth / 2 + cur.offsetWidth / 2, behavior: 'smooth' });
+  const t = STEP_TEXT[i](flowData.stats), c = stageCounts(flowData)[i];
+  $('flow-phase').textContent = `Step ${i + 1} of ${STEP_NAMES.length} · ${PHASES.find(p => p[1].includes(i))[0]}`;
+  $('flow-title').textContent = t.title;
   $('flow-lead').textContent = t.what;
-  $('flow-why').innerHTML = [['Why', t.why], ['Uses', t.uses], ['Result', t.result], ['We learn', t.learn], ['Next', t.next]]
+  $('flow-stats').innerHTML = (t.stats ? t.stats(c) : [[c.in, t.inLabel || 'In'], [c.out, t.outLabel || 'Out', 'out'], [c.next, t.nextLabel || 'Move on', 'next']])
+    .map(([v, label, cls]) => `<div class="stat ${cls || ''}"><b>${typeof v === 'number' ? n(v) : v}</b><small>${label}</small></div>`).join('');
+  $('flow-result').innerHTML = t.result || '';
+  $('flow-nextline').innerHTML = t.next ? `<b>Next</b> ${t.next}` : '';
+  $('flow-why').innerHTML = [['Why', t.why], ['Uses', t.uses], ['Learn', t.learn], ['Out', c.parts.length ? c.parts.map(([l, v]) => `${l} ${n(v)}`).join(' · ') : '']]
     .filter(([, v]) => v).map(([k, v]) => `<div class="fact"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('flow-extra').innerHTML = t.extra || '';
   $('flow-back').disabled = i === 0;
@@ -163,63 +171,83 @@ function play() {
 }
 function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textContent = 'Play all'; }
 
-// Left panel: one short answer per question, and how the step leads on.
-// Counts live on the scheme; here only shares and rules.
+// Stage card: a short title, one sentence, the numbers (in, out, move on),
+// the result and what comes next. Why and what it uses sit behind a toggle.
+const kEur = v => '€' + n(Math.round(v / 1000)) + 'k';
 const STEP_TEXT = [
   s => ({
-    what: 'Every row of the file becomes a little person. The houses are the sales team, coloured by seniority.',
+    title: 'Rows arrive',
+    what: 'Every row of the file becomes a little person. Nothing is decided yet.',
+    stats: c => [[c.in, 'Rows in the file'], [s.leads, 'Will reach a house', 'next']],
+    result: `Only ${pct(s.leads / s.events)} of these rows end up with a rep. The next steps show why.`,
+    next: 'Drop what the source sent twice.',
     why: 'We see the whole pool before anything is decided.',
     uses: 'The raw CSV: new leads, updates and deletion requests, in delivery order.',
-    result: `Only ${pct(s.leads / s.events)} of these rows will end up in a house.`,
-    next: 'Throw out what the source sent twice.',
   }),
   s => ({
-    what: 'Repeated events drop out.',
-    why: 'The source sometimes sends the same event again; without this a person is imported twice.',
+    title: 'Repeats drop out',
+    what: 'The same event sent twice is processed once.',
+    outLabel: 'Repeated',
+    result: 'Without this, a person would be imported twice.',
+    next: 'Check that each row is a real, reachable person.',
+    why: 'The source sometimes sends the same event again.',
     uses: 'event_id, in this file and in earlier runs.',
     learn: `${pct(s.bins.repeat / s.events)} of rows were repeats: worth raising with the form provider.`,
-    next: 'Check that each row is a real, reachable person.',
   }),
   () => ({
-    what: 'Rows we cannot work with drop out.',
-    why: 'A rep cannot call a lead with no name or no way to reach them, and test leads waste time.',
+    title: 'Unusable rows drop out',
+    what: 'No name, no way to reach them, or a test lead.',
+    outLabel: 'Invalid',
+    result: 'A rep can only work a lead they can call or email.',
+    next: 'Join rows that belong to the same lead.',
+    why: 'Test leads and unreachable leads waste a rep’s time.',
     uses: 'Name, email, phone, test patterns ("Test Test", test@…). A bad email is fine if the phone works.',
-    next: 'Join rows that belong to the same lead or person.',
   }),
   s => ({
-    what: 'Updates and duplicates join their lead; deletion requests remove it. What is left are real leads.',
-    why: 'One person, one lead. Updates often add the phone number, which raises the score next.',
+    title: 'One person, one lead',
+    what: 'Updates and duplicates join their lead; deletion requests remove it.',
+    outLabel: 'Joined or deleted', nextLabel: 'Real leads',
+    result: 'What is left is the pool we score.',
+    next: 'Score every real lead.',
+    why: 'Updates often add a phone number, which raises the score next.',
     uses: 'external_id for updates; the same email or phone for duplicates.',
-    learn: `${pct(s.scored / s.events)} of rows are real leads. That is the pool we score.`,
-    next: 'Score every real lead with what past leads taught us.',
   }),
   s => ({
-    what: 'Every lead gets a win chance from 3,200 past leads, and a priority: hot, medium or low.',
-    why: 'The team can only work about ' + s.weeklyQuota + ' leads a week, but more arrive. The score tells us which ones are worth their time.',
+    title: 'Every lead gets a win chance',
+    what: 'The score comes from what 3,200 past leads taught us.',
+    stats: () => [[s.tiers.hot, 'Hot', 'hot'], [s.tiers.standard, 'Medium', 'standard'], [s.tiers.low, 'Low', 'low']],
+    result: `Hot leads won ${pct(model.tiers[0].win_rate)} in the past, low ones ${pct(model.tiers[2].win_rate)}.`,
+    next: 'Keep the leads worth a rep’s week.',
+    why: `The team can work about ${s.weeklyQuota} leads a week, and more arrive.`,
     uses: `Project stage, channel, phone given, service, language (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,
-    learn: `Hot leads won ${pct(model.tiers[0].win_rate)} in the past, medium ${pct(model.tiers[1].win_rate)}, low ${pct(model.tiers[2].win_rate)}.`,
-    next: 'Keep only the leads worth a rep’s week.',
   }),
   s => ({
-    what: 'We keep every hot lead and the best medium leads that still fit this week’s quotas. Low leads are not pursued.',
+    title: 'Keep the best, within quota',
+    what: 'Every hot lead stays; medium leads stay while a fitting rep has room this week.',
+    outLabel: 'Not pursued', nextLabel: 'Selected',
+    result: 'Not pursued leads go to rejected.csv, so marketing can nurture them.',
+    next: 'Sort by language.',
     why: 'A rep’s week is the scarce resource. Filling it with the highest chances first wins the most contracts.',
-    uses: 'Weekly quota per rep (max_open_leads), worked week by week, best score first.',
-    result: `Medium leads without a free rep that week, and low leads, go to "not pursued" in rejected.csv, so marketing can nurture them. Partner leads always stay (rule 1).`,
+    uses: 'Weekly quota per rep, worked week by week, best score first. Partner leads always stay.',
     learn: `${pct(s.leads / s.scored)} of real leads are worth pursuing with this team.`,
-    next: 'Sort the kept leads by language, because language decides who can take them.',
   }),
   s => ({
-    what: 'The selected leads gather by language above the houses of the reps who speak it.',
-    why: 'Only some reps speak English or Portuguese, so language narrows the choice first.',
-    uses: 'The form’s language; if empty, the message text; else German. Nobody checks by hand.',
-    learn: `Portuguese leads have one possible rep (Carla), so her quota decides how many we can serve.`,
+    title: 'Match by language',
+    what: 'Leads gather above the houses of the reps who speak their language.',
+    stats: () => [[s.lang.de, 'German'], [s.lang.en, 'English'], [s.lang.pt, 'Portuguese']].filter(([v]) => v),
+    result: 'Language narrows who can take a lead before anything else.',
     next: 'Pick one rep per lead.',
+    why: 'Only some reps speak English or Portuguese.',
+    uses: 'The form’s language; if empty, the message text; else German. Nobody checks by hand.',
+    learn: 'Portuguese leads have one possible rep (Carla), so her quota decides how many we can serve.',
   }),
   s => ({
-    what: 'Every selected lead moves into one house.',
-    why: 'This answers the question: which rep gets which lead?',
-    uses: 'Language and service, weekly quota, absences, Lisbon working hours, seniority.',
-    result: 'Hot leads go to the most senior rep who can start first; medium leads to the lowest workload. Partner leads go to Caro, and hot leads nobody can take go to her queue, so no hot lead is lost.',
+    title: 'Every lead has a rep',
+    what: 'Each selected lead moves into one house.',
+    stats: () => [[s.leads, 'Assigned'], [s.partner, 'Partner leads'], [kEur(s.ev), 'Expected value', 'next']],
+    result: 'Hot leads go to the most senior rep who can start first, the rest to whoever has the most room.',
+    why: 'Partner leads go to Caro; a hot lead nobody can take goes to her queue, so no hot lead is lost.',
+    uses: 'Language, service, weekly quota, absences, Lisbon working hours, seniority.',
     learn: 'Each lead’s reason is in assignment_reason, so every choice can be checked.',
     extra: `<button class="btn" onclick="document.querySelector('[data-dl=crm]').click()">Download crm_import.csv</button>`,
   }),

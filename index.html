@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=13">
+<link rel="stylesheet" href="app/style.css?v=15">
 </head>
 <body>
 <div class="wrap">
@@ -60,11 +60,16 @@
 
     <div class="weektabs" id="weektabs" role="tablist" hidden></div>
     <div class="panel flow-panel" id="flow-panel" hidden>
-      <aside class="flow-side">
-        <ol class="flow-steps" id="flow-steps"></ol>
-        <div class="flow-rules" aria-live="polite">
-          <p class="flow-lead" id="flow-lead"></p>
-          <dl id="flow-why"></dl>
+      <nav class="stagebar" id="flow-steps" aria-label="Steps"></nav>
+      <aside class="flow-side" aria-live="polite">
+        <div class="stage-card">
+          <small class="overline" id="flow-phase"></small>
+          <h2 class="stage-title" id="flow-title"></h2>
+          <p class="stage-what" id="flow-lead"></p>
+          <div class="stage-stats" id="flow-stats"></div>
+          <p class="stage-result" id="flow-result"></p>
+          <p class="stage-next" id="flow-nextline"></p>
+          <details class="stage-more"><summary>Why, and what it uses</summary><dl id="flow-why"></dl></details>
           <div id="flow-extra"></div>
         </div>
         <div class="flow-nav">
@@ -88,6 +93,6 @@
   </section>
 
 </div>
-<script type="module" src="app/app.js?v=19"></script>
+<script type="module" src="app/app.js?v=20"></script>
 </body>
 </html>
