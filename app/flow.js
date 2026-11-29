@@ -744,7 +744,7 @@ export function createFlow({ canvas, tooltip, card }) {
     const status = out ? `${bin[3] === 'clean' ? 'Cleaned out' : 'Not pursued'}: ${human(d.reason)}` : step === STEP_NAMES.length - 1 && rep ? `Assigned to ${esc(rep.name)}` : step >= 4 && l ? 'Selected, on its way to a rep' : 'Still in the pool';
     const rows = [
       d.tier && step >= 4 ? ['Priority', `<span class="dot ${d.tier}"></span>${TIER_NAME[d.tier]}`] : null,
-      d.score != null && step >= 4 ? ['Win chance', `${Math.round(d.score * 100)}%`] : null,
+      d.score != null && step >= 4 ? ['Predicted', `${Math.round(d.score * 100)}% win chance`] : null,
       l ? ['Language', esc(l.language)] : null,
       l ? ['Service', human(l.service)] : null,
       l && rep && step >= 6 ? ['Rep', `${esc(rep.name)} · ${ROLE_NAME[roleOf(rep)]}`] : null,
@@ -772,7 +772,7 @@ export function createFlow({ canvas, tooltip, card }) {
     const bin = binOf(d);
     if (bin && bin[2] <= step) return `${head}<br>${esc(d.reason)}${d.host ? ` → ${esc(d.host)}` : ''}`;
     if (step < 4 || d.score == null) return head;
-    if (step <= 5 || !d.lead) return `${head}<br>${TIER_NAME[d.tier]} · win chance ${Math.round(d.score * 100)}%`;
+    if (step <= 5 || !d.lead) return `${head}<br>${TIER_NAME[d.tier]} · predicted win chance ${Math.round(d.score * 100)}%`;
     const l = d.lead, rep = flow.team.find(t => t.id === d.owner);
     if (step === 6) return `${head}<br>${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))} · ${TIER_NAME[d.tier]}`;
     return `${head}<br>${esc(rep ? rep.name : d.owner)} · ${TIER_NAME[d.tier]}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;

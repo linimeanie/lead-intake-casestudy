@@ -302,3 +302,9 @@ details.more[open]>summary{margin-bottom:14px}
 .scene-legend[hidden]{display:none}
 .key{display:inline-flex;align-items:center;gap:5px;margin-left:4px;font:700 12px var(--body);color:var(--muted);white-space:nowrap}
 .key .lg-p{margin-left:4px}
+.calbar{display:grid;gap:2px;width:100%;min-width:120px}
+.calbar i{display:block;height:6px;border-radius:3px}
+.calbar i.pred,.cal-key.pred{background:var(--standard)}.calbar i.act,.cal-key.act{background:var(--accent)}
+.cal-key{display:inline-block;width:12px;height:6px;border-radius:3px;margin-right:5px;vertical-align:middle}
+table.calib tr.tier-row td{border-top:1px solid var(--hair)}
+table.calib tr.tier-row:first-of-type td{border-top:2px solid var(--hair)}

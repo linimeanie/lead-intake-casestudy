@@ -54,7 +54,8 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 
 ### 2 Score (`src/score.js`)
 - Logistic regression on what we know at intake: project stage, channel, phone given, service, language. Trained on all 3,200 historical leads.
-- Check: trained on the oldest 70%, tested on the newest 30%: AUC 0.75.
+- Check: trained on the oldest 70%, tested on the newest 30%: AUC 0.75. Calibration on the same test leads: predicted 18.1% on average, 19.8% actually won; by tier hot 39% predicted / 43% actual, medium 18% / 21%, low 6% / 5%; Brier score 0.139 vs 0.159 for always guessing the average. Stored in `model.json` under `check.calibration`.
+- The tier win rates (39%, 18%, 6%) are actual win rates: past leads grouped by their predicted score, then counted who signed.
 - `lead_score` = estimated win probability. `expected_value_eur` = score × average won contract for that service (building permit 5,469, change of use 3,794, structural 2,691, fire safety 2,452).
 - Not used: `minutes_to_first_contact` (only known after routing), weekend (no effect: 18.6% vs 18.5%), ad spend (cost, not lead quality).
 - Priority from the score, and what it means (selection, in `src/pipeline.js`):

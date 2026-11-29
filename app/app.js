@@ -2,8 +2,8 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=18';
-import { renderLearnings } from './learn.js?v=12';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=19';
+import { renderLearnings } from './learn.js?v=13';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v8';
@@ -213,10 +213,10 @@ const STEP_TEXT = [
     uses: 'external_id for updates; the same email or phone for duplicates.',
   }),
   s => ({
-    title: 'Every lead gets a win chance',
+    title: 'Every lead gets a predicted win chance',
     what: 'The score comes from what 3,200 past leads taught us.',
     stats: () => [[s.tiers.hot, 'Hot', 'hot'], [s.tiers.standard, 'Medium', 'standard'], [s.tiers.low, 'Low', 'low']],
-    result: `Hot leads won ${pct(model.tiers[0].win_rate)} in the past, low ones ${pct(model.tiers[2].win_rate)}. <span class="key"><i class="lg-p hot">★</i>hot <i class="lg-p standard"></i>medium <i class="lg-p low"></i>low</span>`,
+    result: `In the history, hot leads actually won ${pct(model.tiers[0].win_rate)}, low ones ${pct(model.tiers[2].win_rate)}. <span class="key"><i class="lg-p hot">★</i>hot <i class="lg-p standard"></i>medium <i class="lg-p low"></i>low</span>`,
     next: 'Keep the leads worth a rep’s week.',
     why: `The team can work about ${s.weeklyQuota} leads a week, and more arrive.`,
     uses: `Project stage, channel, phone given, service, language (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,

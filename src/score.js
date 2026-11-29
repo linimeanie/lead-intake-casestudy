@@ -80,6 +80,16 @@ export function train(history) {
   const trial = fit(sorted.slice(0, cut));
   const test = sorted.slice(cut);
   const testAuc = auc(test.map(r => predict(trial, r)), test.map(r => r.won));
+  // Calibration on the same held-out leads: does a predicted 30% really win
+  // about 30% of the time? Brier score = mean squared error of the predicted
+  // chance (lower is better), compared with always predicting the base rate.
+  const tp = test.map(r => ({ p: predict(trial, r), won: r.won }));
+  const testRate = tp.reduce((a, x) => a + x.won, 0) / tp.length;
+  const brier = tp.reduce((a, x) => a + (x.p - x.won) ** 2, 0) / tp.length;
+  const brierBase = tp.reduce((a, x) => a + (testRate - x.won) ** 2, 0) / tp.length;
+  const byP = [...tp].sort((a, b) => a.p - b.p);
+  const mean = (g, f) => g.reduce((a, x) => a + f(x), 0) / g.length;
+  const calibration = [0, 1, 2, 3, 4].map(i => { const g = byP.slice(Math.floor(i * byP.length / 5), Math.floor((i + 1) * byP.length / 5)); return { group: `${i * 20}-${(i + 1) * 20}%`, n: g.length, predicted: round(mean(g, x => x.p), 3), actual: round(mean(g, x => x.won), 3) }; });
 
   const model = fit(rows);
   const won = rows.filter(r => r.won);
@@ -99,7 +109,14 @@ export function train(history) {
     const w = g.filter(x => x.won);
     return { name, from, share: round(g.length / rows.length, 3), n: g.length, win_rate: round(w.length / g.length, 3) };
   });
-  model.check = { trained_on: rows.length, test_auc: round(testAuc, 3), test_size: test.length };
+  const calTiers = [['hot', model.high_score, 1.01], ['standard', model.low_score, model.high_score], ['low', 0, model.low_score]].map(([name, from, to]) => {
+    const g = tp.filter(x => x.p >= from && x.p < to);
+    return { name, n: g.length, predicted: round(mean(g, x => x.p), 3), actual: round(mean(g, x => x.won), 3) };
+  });
+  model.check = { trained_on: rows.length, test_auc: round(testAuc, 3), test_size: test.length,
+    calibration: { brier: round(brier, 4), brier_base: round(brierBase, 4), predicted_mean: round(mean(tp, x => x.p), 3), actual_rate: round(testRate, 3), quintiles: calibration, tiers: calTiers } };
+  // In-sample tiers: the predicted average next to the real win rate.
+  for (const t of model.tiers) { const g = scored.filter(x => tierOf(model, x.p) === t.name); t.predicted = round(g.reduce((a, x) => a + x.p, 0) / g.length, 3); }
   model.win_rates = winRates(rows);
   model.speed = speedTable(rows);
   model.odds = Object.fromEntries(model.columns.map((c, j) => [c, round(Math.exp(model.weights[j]), 2)]));

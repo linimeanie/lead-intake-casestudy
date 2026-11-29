@@ -53,27 +53,88 @@
       "from": 0.28,
       "share": 0.203,
       "n": 649,
-      "win_rate": 0.393
+      "win_rate": 0.393,
+      "predicted": 0.392
     },
     {
       "name": "standard",
       "from": 0.1,
       "share": 0.489,
       "n": 1565,
-      "win_rate": 0.182
+      "win_rate": 0.182,
+      "predicted": 0.18
     },
     {
       "name": "low",
       "from": 0,
       "share": 0.308,
       "n": 986,
-      "win_rate": 0.057
+      "win_rate": 0.057,
+      "predicted": 0.061
     }
   ],
   "check": {
     "trained_on": 3200,
     "test_auc": 0.751,
-    "test_size": 960
+    "test_size": 960,
+    "calibration": {
+      "brier": 0.1387,
+      "brier_base": 0.1587,
+      "predicted_mean": 0.181,
+      "actual_rate": 0.198,
+      "quintiles": [
+        {
+          "group": "0-20%",
+          "n": 192,
+          "predicted": 0.046,
+          "actual": 0.063
+        },
+        {
+          "group": "20-40%",
+          "n": 192,
+          "predicted": 0.096,
+          "actual": 0.057
+        },
+        {
+          "group": "40-60%",
+          "n": 192,
+          "predicted": 0.146,
+          "actual": 0.151
+        },
+        {
+          "group": "60-80%",
+          "n": 192,
+          "predicted": 0.233,
+          "actual": 0.292
+        },
+        {
+          "group": "80-100%",
+          "n": 192,
+          "predicted": 0.384,
+          "actual": 0.427
+        }
+      ],
+      "tiers": [
+        {
+          "name": "hot",
+          "n": 176,
+          "predicted": 0.394,
+          "actual": 0.432
+        },
+        {
+          "name": "standard",
+          "n": 476,
+          "predicted": 0.179,
+          "actual": 0.206
+        },
+        {
+          "name": "low",
+          "n": 308,
+          "predicted": 0.062,
+          "actual": 0.052
+        }
+      ]
+    }
   },
   "win_rates": {
     "channel": {

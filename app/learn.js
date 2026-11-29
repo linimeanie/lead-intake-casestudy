@@ -115,6 +115,7 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
   const maxLog = Math.max(...factors.map(f => Math.abs(f.w)));
   const baseP = 1 / (1 + Math.exp(-model.intercept));
   const T = Object.fromEntries(model.tiers.map(t => [t.name, t]));
+  const cal = model.check.calibration, calMax = cal ? Math.max(...cal.quintiles.flatMap(q => [q.predicted, q.actual])) : 1;
 
   // ---- D. this file
   const money = (() => {
@@ -196,6 +197,7 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
   <section class="panel" id="a-good">
     <small class="overline">B · What did we learn?</small>
     <h2>Six findings, and what they mean for sales</h2>
+    <p class="muted small">Every percentage in these cards is an actual win rate: the share of past leads in that group that signed a contract.</p>
     <div class="insights">${insights.map((x, i) => `<article class="insight">
       <small class="overline muted">Finding ${i + 1}</small>
       <h3>${x.title}</h3>
@@ -216,28 +218,38 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
     <small class="overline">C · Lead scoring</small>
     <h2>How the findings become a score</h2>
     <div class="formula">
-      <div><small>Start</small><b>${pct(baseP)}</b><span>A typical lead: Google, planning, phone given, structural, German</span></div>
+      <div><small>Start · predicted</small><b>${pct(baseP)}</b><span>Model estimate for a reference lead: Google, planning, phone given, structural, German</span></div>
       <i>×</i>
       <div><small>Each signal</small><b>factor</b><span>Multiplies the odds; ×1.00 means no effect</span></div>
       <i>=</i>
-      <div><small>Result</small><b>win chance</b><span>Then a priority: hot, medium or low</span></div>
+      <div><small>Result</small><b>predicted win chance</b><span>Then a priority: hot, medium or low</span></div>
     </div>
     <div class="criteria">${CRIT.map(([k, why]) => { const fs = factors.filter(f => f.k === k); return fs.length ? `<div class="crit">
       <div class="crit-head"><h3>${L(k)}</h3><p>${why} <span class="muted">Compared with ${REF[k]} (×1.00).</span></p></div>
       <div>${fs.map(f => factorRow(f, maxLog, true)).join('')}</div></div>` : ''; }).join('')}</div>
     <h3>What happens to each priority</h3>
-    <div class="tiers-cards">${[['hot', 'Hot', `${pct(T.hot.from)} or more`, 'Always pursued. The most senior rep who can start first.'], ['standard', 'Medium', `${pct(T.standard.from)} to ${pct(T.hot.from)}`, 'Pursued while a fitting rep has quota left that week.'], ['low', 'Low', `under ${pct(T.standard.from)}`, 'Not pursued, except partner leads. Listed for nurturing.']].map(([k, name, rule, what]) => `<div class="tier-card ${k}">
+    <div class="tiers-cards">${[['hot', 'Hot', `predicted ${pct(T.hot.from)}+`, 'Always pursued. The most senior rep who can start first.'], ['standard', 'Medium', `predicted ${pct(T.standard.from)}–${pct(T.hot.from)}`, 'Pursued while a fitting rep has quota left that week.'], ['low', 'Low', `predicted < ${pct(T.standard.from)}`, 'Not pursued, except partner leads. Listed for nurturing.']].map(([k, name, rule, what]) => `<div class="tier-card ${k}">
       <div class="tier-top"><span class="dot ${k}"></span><b>${name}</b><small>${rule}</small></div>
-      <div class="tier-nums"><div><b>${pct(T[k].win_rate)}</b><small>won in the past</small></div><div><b>${pct(T[k].share)}</b><small>of past leads</small></div></div>
+      <div class="tier-nums"><div><b>${pct(T[k].win_rate)}</b><small>actual win rate, history</small></div><div><b>${pct(T[k].share)}</b><small>of past leads</small></div></div>
       <p>${what}</p></div>`).join('')}</div>
     ${say('Lina', 'This is the whole case for skipping low leads. A rep has 15 to 25 slots a week, and a hot lead is about seven times more likely to sign.')}
     <details class="more"><summary>Method and rules</summary>
       <ul class="rules">
         <li><b>Model:</b> logistic regression on all ${n(rows.length)} past leads. Trained on the oldest 70% and tested on the newest 30%, it ranks leads well (AUC ${model.check.test_auc}; 0.5 is a coin flip).</li>
         <li><b>Needs more information:</b> no phone number cuts the odds to ×${model.odds['phone_given=no']}; the reason says "ask for phone".</li>
-        <li><b>Expected value</b> = win chance × average won contract for the service (${Object.entries(model.value_by_service).map(([k, v]) => `${L(k).toLowerCase()} ${eur(v)}`).join(', ')}).</li>
+        <li><b>Expected value</b> = predicted win chance × average won contract for the service (${Object.entries(model.value_by_service).map(([k, v]) => `${L(k).toLowerCase()} ${eur(v)}`).join(', ')}).</li>
         <li><b>Not used:</b> response speed (known only after routing), weekend, message length, ad spend (a cost, not lead quality).</li>
       </ul>
+      ${cal ? `<h3>Calibration: does a predicted 30% win about 30% of the time?</h3>
+      <p class="muted small">Checked on the ${n(model.check.test_size)} newest past leads, with a model trained only on the older 70%. Leads are split into five equal groups by predicted win chance.</p>
+      <div class="tbl plain"><table class="calib"><thead><tr><th>Leads, by predicted chance</th><th class="num">Leads</th><th class="num">Predicted</th><th class="num">Actual win rate</th><th>Predicted vs actual</th></tr></thead><tbody>
+        ${cal.quintiles.map((q, i) => `<tr><td>${['Lowest fifth', 'Second fifth', 'Middle fifth', 'Fourth fifth', 'Highest fifth'][i]}</td><td class="num">${n(q.n)}</td><td class="num">${pct(q.predicted, 1)}</td><td class="num">${pct(q.actual, 1)}</td>
+          <td><span class="calbar"><i class="pred" style="width:${(q.predicted / calMax * 100).toFixed(1)}%"></i><i class="act" style="width:${(q.actual / calMax * 100).toFixed(1)}%"></i></span></td></tr>`).join('')}
+        ${cal.tiers.map(t => `<tr class="tier-row"><td><span class="dot ${t.name}"></span>${{ hot: 'Hot', standard: 'Medium', low: 'Low' }[t.name]} tier</td><td class="num">${n(t.n)}</td><td class="num">${pct(t.predicted, 1)}</td><td class="num">${pct(t.actual, 1)}</td><td></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="legend-row"><span><i class="cal-key pred"></i>Predicted</span><span><i class="cal-key act"></i>Actual</span></div>
+      <p class="small">Brier score ${cal.brier.toFixed(3)} vs ${cal.brier_base.toFixed(3)} for always guessing the average (lower is better, ${Math.round((1 - cal.brier / cal.brier_base) * 100)}% better). On these newer leads the model predicted ${pct(cal.predicted_mean, 1)} on average; ${pct(cal.actual_rate, 1)} actually won.</p>
+      ${say('Klaus', 'So the ranking holds up and the percentages are in the right range, but read them as rough. On newer leads the top groups won a few points more than predicted, so the score is, if anything, a little cautious.')}` : ''}
     </details>
   </section>
 
@@ -248,7 +260,7 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
     ${last ? `
     <div class="apply">
       <div>
-        <h3>Scores of the leads in this file</h3>
+        <h3>Predicted win chance of the leads in this file</h3>
         <div class="hist" role="img" aria-label="Number of leads per score band">${hist.map(h => `<span class="${tierOf(model, h.from + 1e-6)}" style="height:${(h.n / hmax * 100).toFixed(1)}%" title="${pct(h.from)} to ${pct(h.from + binW)}: ${h.n} leads"></span>`).join('')}</div>
         <div class="hist-axis"><span style="left:0">0%</span><span style="left:${(T.standard.from / top * 100).toFixed(1)}%">${pct(T.standard.from)}</span><span style="left:${(T.hot.from / top * 100).toFixed(1)}%">${pct(T.hot.from)}</span><span style="left:100%">${pct(top)}</span></div>
         <div class="legend-row"><span><span class="dot low"></span>Low</span><span><span class="dot standard"></span>Medium</span><span><span class="dot hot"></span>Hot</span></div>
@@ -285,8 +297,8 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
       const steps = ex.factors.map(fc => { odds *= fc.odds; return `<li><span>${L(fc.feature)}: ${L(fc.value)}</span><b class="${fc.odds >= 1 ? 'up' : 'down'}">×${fc.odds.toFixed(2)}</b></li>`; });
       const p = odds / (1 + odds), tier = tierOf(model, +r.lead_score);
       el.querySelector('#explain-out').innerHTML = `<ol class="ladder">
-        <li><span>Typical lead</span><b>${pct(ex.base)}</b></li>${steps.join('') || '<li><span>Same as the typical lead</span><b>×1.00</b></li>'}
-        <li class="total"><span>Win chance</span><b>${pct(p)}</b></li></ol>
+        <li><span>Reference lead (predicted)</span><b>${pct(ex.base)}</b></li>${steps.join('') || '<li><span>Same as the typical lead</span><b>×1.00</b></li>'}
+        <li class="total"><span>Predicted win chance</span><b>${pct(p)}</b></li></ol>
         <p class="small"><span class="dot ${tier}"></span><b>${tier[0].toUpperCase() + tier.slice(1)}</b> · expected ${eur(+r.expected_value_eur)} · goes to <b>${esc(rep ? rep.name : r.owner_rep_id)}</b><br><span class="muted">${esc(r.assignment_reason)}</span></p>`;
     };
     pick.onchange = show; show();
