@@ -2,8 +2,8 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=12';
-import { renderLearnings } from './learn.js?v=9';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=14';
+import { renderLearnings } from './learn.js?v=10';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v8';
@@ -167,7 +167,7 @@ function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textCo
 // Counts live on the scheme; here only shares and rules.
 const STEP_TEXT = [
   s => ({
-    what: 'Every row of the file becomes a dot. The houses are the sales team.',
+    what: 'Every row of the file becomes a little person. The houses are the sales team, coloured by seniority.',
     why: 'We see the whole pool before anything is decided.',
     uses: 'The raw CSV: new leads, updates and deletion requests, in delivery order.',
     result: `Only ${pct(s.leads / s.events)} of these rows will end up in a house.`,

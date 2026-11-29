@@ -112,7 +112,9 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     partner: n(leads, d => d.cat === 'partner'), queue: n(leads, d => d.cat === 'queue'),
     weeklyQuota: pool.reduce((a, t) => a + t.max, 0),
     perRep: team.map(t => ({ ...t, n: n(leads, d => d.owner === t.id), hot: n(leads, d => d.owner === t.id && d.tier === 'hot'),
-      partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue') })),
+      partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue'),
+      ev: leads.filter(d => d.owner === t.id).reduce((a, d) => a + +d.lead.expected_value_eur, 0) })),
+    ev: leads.reduce((a, d) => a + +d.lead.expected_value_eur, 0),
     openDays: s.open_days,
   };
   return { dots, leads, scored, stats, team, model, week, weeks, weekLabel: weekLabel(weeks, allDots) };
@@ -174,7 +176,11 @@ export function createFlow({ canvas, tooltip }) {
   function resize() {
     const w = canvas.clientWidth || 800;
     narrow = w < 600;
-    const cssH = narrow ? w * 1.35 : Math.min(w * 0.62, Math.max(480, window.innerHeight * 0.72));
+    let cssH = narrow ? w * 1.35 : Math.min(w * 0.62, Math.max(480, window.innerHeight * 0.72));
+    // Side by side with the step text: fill the panel's full height, so the
+    // scene never floats in an empty band.
+    const side = canvas.parentElement?.previousElementSibling;
+    if (side && side.offsetHeight && side.getBoundingClientRect().top === canvas.parentElement.getBoundingClientRect().top) cssH = Math.max(cssH, side.offsetHeight);
     W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 1.7;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
@@ -232,7 +238,7 @@ export function createFlow({ canvas, tooltip }) {
 
   // Loose, organic cluster around (cx, cy).
   function cluster(dots, cx, cy, spread = 1, chaos = 1, squash = 1.25) {
-    chaos *= 0.45;
+    chaos *= 0.45; spread *= Math.max(1, Math.sqrt(H / 620));
     const gap = R * 2.7 * spread;
     dots.forEach((d, k) => {
       const r = gap * 0.56 * Math.sqrt(k + 0.5) * (0.85 + hash(d.i + 11) * 0.3), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.9 * chaos;
@@ -284,12 +290,12 @@ export function createFlow({ canvas, tooltip }) {
     const k = flow.team.length;
     houses.forEach((h, j) => {
       if (final) {
-        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols), top = narrow ? 80 : 46;
+        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols), top = narrow ? 150 : 46;
         const cw = W / cols, ch = (H - top - (narrow ? 120 : 64)) / rowsN;
         h.C = 9; h.Rb = 6;
-        const b = Math.min(cw * (narrow ? 0.78 : 0.62) / h.C, ch * 0.7 / (h.Rb + 3));
+        const fr = narrow ? 0.6 : 0.7, b = Math.min(cw * (narrow ? 0.78 : 0.62) / h.C, ch * fr / (h.Rb + 3));
         h.tw = b * h.C; h.th = b * (h.Rb + 3);
-        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + (ch * 0.7 - h.th);
+        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + (ch * fr - h.th);
       } else {
         const x0 = narrow ? 0.05 : 0.32, x1 = 0.98, cw = (x1 - x0) * W / k;
         h.C = 6; h.Rb = 4;
@@ -307,10 +313,10 @@ export function createFlow({ canvas, tooltip }) {
     labels = [];
     const { dots, leads, scored, stats } = flow;
     const final = s === STEP_NAMES.length - 1;
-    groundY = narrow ? H * 0.86 : H * 0.8;
+    groundY = narrow ? H * 0.86 : H - Math.min(H * 0.2, 130);
     placeHouses(final);
     const X = f => f * W, Y = f => f * H;
-    const sky = narrow ? Y(0.36) : Y(0.4);
+    const sky = narrow ? Y(0.36) : (groundY - 40) * 0.5;
 
     // Skips on the ground, left: what was cleaned out, and what we chose not to pursue.
     const skipX = narrow ? [X(0.2), X(0.62)] : [X(0.07), X(0.215)];
@@ -341,7 +347,7 @@ export function createFlow({ canvas, tooltip }) {
       const lanes = TIERS.map((k, j) => ({ k, ds: (s === 4 ? scored : leads).filter(d => d.tier === k) }));
       if (s === 4) {
         lanes.forEach(({ k, ds }, j) => {
-          const cx = narrow ? X(0.5) : X(0.46), cy = narrow ? Y(0.1 + j * 0.15) : Y(0.12 + j * 0.2);
+          const cx = narrow ? X(0.5) : X(0.46), cy = narrow ? Y(0.1 + j * 0.15) : 70 + (j + 0.5) * (groundY - 170) / 3;
           const rows = narrow ? 5 : 6, gap = R * 2.3, cols = Math.ceil(ds.length / rows);
           ds.sort((a, b) => b.score - a.score || a.i - b.i).forEach((d, q) => {
             target(d, cx + (Math.floor(q / rows) - cols / 2) * gap + (hash(d.i + 7) - 0.5) * gap * 0.25, cy + ((q % rows) - (rows - 1) / 2) * gap * 1.6 + (hash(d.i + 8) - 0.5) * gap * 0.25);
@@ -383,13 +389,13 @@ export function createFlow({ canvas, tooltip }) {
         h.floors = floors.slice(1).map(y => y - h.ty);
         for (const d of ds) d.color = d.tier;
         const p = stats.perRep.find(r => r.id === h.rep.id);
-        const extra = (h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`) + (flow.week && !h.rep.partner ? ` · quota ${h.rep.max}` : '');
+        const extra = (h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`) + (flow.week && !h.rep.partner && !narrow ? ` · quota ${h.rep.max}` : '') + ` · ${keur(p.ev)}`;
         const base = h.ty + h.th + b * 0.75;
         title(h.tx + h.tw / 2, base + fs(16), h.rep.name, p.n, { big: true });
         note(h.tx + h.tw / 2, base + fs(16) + fs(21), extra);
       }
-      if (narrow) { note(W / 2, H - 70, `${stats.leads} leads assigned.`, { size: 12 }); note(W / 2, H - 34, `Not pursued ${stats.bins.low + stats.bins.noroom} · cleaned out ${stats.cleaned}.`, { size: 12 }); }
-      else note(W / 2, H - 18, `${stats.leads} leads assigned. Not pursued: ${stats.bins.low} low score, ${stats.bins.noroom} medium without room. Cleaned out: ${stats.cleaned} rows.`, { size: 13 });
+      if (narrow) { note(W / 2, H - 70, `${stats.leads} leads assigned · expected ${keur(stats.ev)}.`, { size: 12 }); note(W / 2, H - 34, `Not pursued ${stats.bins.low + stats.bins.noroom} · cleaned out ${stats.cleaned}.`, { size: 12 }); }
+      else note(W / 2, H - 18, `${stats.leads} leads assigned, expected value ${keur(stats.ev)}. Not pursued: ${stats.bins.low} low score, ${stats.bins.noroom} medium without room. Cleaned out: ${stats.cleaned} rows.`, { size: 13 });
     }
     for (const d of dots) if (!final) d.pw = 0;
     for (const h of houses) { if (!final) h.floors = []; h.lang = s === 6; h.final = final; h.count = final ? stats.perRep.find(r => r.id === h.rep.id).n : 0; }
@@ -683,6 +689,26 @@ export function createFlow({ canvas, tooltip }) {
   }
 
   window.addEventListener('resize', () => resize());
+  // The step text changes height from step to step; keep the scene as tall.
+  let lastSide = 0;
+  if (window.ResizeObserver && canvas.parentElement?.previousElementSibling) new ResizeObserver(([e]) => {
+    const hgt = Math.round(e.contentRect.height);
+    if (Math.abs(hgt - lastSide) < 4) return;
+    lastSide = hgt;
+    requestAnimationFrame(() => { const before = canvas.style.height; resizeKeep(); if (canvas.style.height !== before && flow) layout(step, false); });
+  }).observe(canvas.parentElement.previousElementSibling);
+  function resizeKeep() {
+    // Like resize(), but lets the dots glide to their new places.
+    const w = canvas.clientWidth || 800; narrow = w < 600;
+    let cssH = narrow ? w * 1.35 : Math.min(w * 0.62, Math.max(480, window.innerHeight * 0.72));
+    const side = canvas.parentElement.previousElementSibling;
+    if (side.offsetHeight && side.getBoundingClientRect().top === canvas.parentElement.getBoundingClientRect().top) cssH = Math.max(cssH, side.offsetHeight);
+    if (Math.abs(parseFloat(canvas.style.height || 0) - cssH) < 2) return;
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 1.7;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr); canvas.style.height = cssH + 'px';
+    makeSprites();
+  }
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { makeSprites(); layout(step, false); });
 
   return {
@@ -704,6 +730,7 @@ export function createFlow({ canvas, tooltip }) {
   };
 }
 
+const keur = v => v >= 10000 ? `€${Math.round(v / 1000)}k` : `€${(v / 1000).toFixed(1)}k`;
 const hash = n => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
 function rgb(hex) { const v = parseInt(hex.slice(1), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; }
