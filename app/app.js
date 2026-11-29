@@ -2,7 +2,7 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=15';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=16';
 import { renderLearnings } from './learn.js?v=12';
 
 const $ = id => document.getElementById(id);
@@ -26,7 +26,7 @@ async function init() {
     fetch('data/ad_spend.csv').then(r => r.text()).then(t => parseCsv(t).rows).catch(() => []),
   ]);
   teamCsv = defaultTeamCsv;
-  flowView = createFlow({ canvas: $('flow'), tooltip: $('tip') });
+  flowView = createFlow({ canvas: $('flow'), tooltip: $('tip'), card: $('scene-card') });
   bindUi();
   // Memory saved by an older version of the app cannot be reused: start clean.
   if (last && !last.summary?.priority) { memory = { state: emptyState() }; last = null; lastCsv = null; save(); }

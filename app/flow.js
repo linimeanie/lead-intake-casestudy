@@ -157,7 +157,7 @@ const THEMES = {
   light: {
     sky: ['#fdf3e7', '#f3e8f7', '#e4eefb'], ground: '#e9e2f2', groundLine: '#d6cbe6', hill: 'rgba(160,140,200,.10)',
     raw: '#9aa3b8', out: '#c4c9d6', lead: '#5b8def', de: '#5b8def', en: '#ef6f8e', pt: '#26b3a3',
-    hot: '#ff8a3d', standard: '#5b8def', low: '#b49cf0',
+    hot: '#f2762e', standard: '#7d8aa3', low: '#c3c7d1',
     ink: '#24223a', muted: '#7b7893', badge: 'rgba(255,255,255,.85)', badgeLine: 'rgba(36,34,58,.08)',
     wall: '#ffffff', wallSide: '#e9e4f2', window: '#2c2a4a', glow: '#ffd27a', glass: 'rgba(255,255,255,.92)', shadow: 'rgba(60,40,110,.14)', skip: '#9aa1b5',
     plank: '#d9b27c', plankSide: '#b38b57', log: '#8a6237', door: '#7a5230', pane: '#a9d8ee', stone: '#9b9aa6', glassFill: 'rgba(235,246,252,.95)',
@@ -167,7 +167,7 @@ const THEMES = {
   dark: {
     sky: ['#0f1530', '#1b1f45', '#2a2357'], ground: '#151a38', groundLine: '#2c3363', hill: 'rgba(120,110,220,.10)',
     raw: '#7d86a6', out: '#3c4468', lead: '#7aa5ff', de: '#7aa5ff', en: '#ff8aa6', pt: '#3fd6c4',
-    hot: '#ffa45c', standard: '#7aa5ff', low: '#c3aefc',
+    hot: '#ff9a55', standard: '#9aa6bf', low: '#6b7190',
     ink: '#eef0ff', muted: '#a3a6c9', badge: 'rgba(30,34,70,.85)', badgeLine: 'rgba(255,255,255,.08)',
     wall: '#2a3060', wallSide: '#20264f', window: '#11152f', glow: '#ffcf6e', glass: 'rgba(20,24,52,.92)', shadow: 'rgba(0,0,0,.35)', skip: '#4a5277',
     plank: '#8f7350', plankSide: '#6d5639', log: '#5a4025', door: '#4a321c', pane: '#3b5a78', stone: '#5d5c6e', glassFill: 'rgba(18,22,48,.95)',
@@ -176,13 +176,13 @@ const THEMES = {
   },
 };
 // Houses are coloured by the rep's seniority; the partner manager has her own colour.
-export const ROLE_COLORS = { senior: '#3f6fd8', mid: '#22a394', junior: '#e8b13a', partner: '#d9579b' };
+export const ROLE_COLORS = { senior: '#3f6fd8', mid: '#8b5cf6', junior: '#22a394', partner: '#d9579b' };
 const ROLE_NAME = { senior: 'Senior', mid: 'Mid', junior: 'Junior', partner: 'Partner manager' };
 const roleOf = rep => rep.partner ? 'partner' : ROLE_COLORS[rep.seniority] ? rep.seniority : 'mid';
 
 const easeInOut = x => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
-export function createFlow({ canvas, tooltip }) {
+export function createFlow({ canvas, tooltip, card }) {
   const ctx = canvas.getContext('2d');
   let W = 1000, H = 620, R = 3.6, flow = null, step = 0, raf = 0, now = 0, labels = [], c = THEMES.light, narrow = false;
   let houses = [], sprites = {}, groundY = 0, PW = 6;
@@ -196,7 +196,7 @@ export function createFlow({ canvas, tooltip }) {
     // scene never floats in an empty band.
     const side = canvas.parentElement?.previousElementSibling;
     if (side && side.offsetHeight && side.getBoundingClientRect().top === canvas.parentElement.getBoundingClientRect().top) cssH = Math.max(cssH, side.offsetHeight);
-    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 1.7;
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 2;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
     canvas.style.height = cssH + 'px';
@@ -253,7 +253,7 @@ export function createFlow({ canvas, tooltip }) {
 
   // Loose, organic cluster around (cx, cy).
   function cluster(dots, cx, cy, spread = 1, chaos = 1, squash = 1.25) {
-    chaos *= 0.45; spread *= Math.max(1, Math.sqrt(H / 620));
+    chaos *= 0.45; if (!narrow) spread *= Math.max(1, Math.sqrt(H / 620));
     const gap = R * 2.7 * spread;
     dots.forEach((d, k) => {
       const r = gap * 0.56 * Math.sqrt(k + 0.5) * (0.85 + hash(d.i + 11) * 0.3), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.9 * chaos;
@@ -304,11 +304,25 @@ export function createFlow({ canvas, tooltip }) {
   function placeHouses(final) {
     const k = flow.team.length;
     houses.forEach((h, j) => {
-      if (final) {
-        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols), top = narrow ? 150 : 46;
-        const cw = W / cols, ch = (H - top - (narrow ? 120 : 64)) / rowsN;
+      if (final && !narrow) {
+        // The same street, but every house grows into a tall glass-front
+        // building, so the leads inside are easy to see.
+        // All houses the same size: just tall enough for the busiest rep,
+        // with people as large as that allows.
+        const cw = 0.96 * W / k; h.C = 8;
+        const b = Math.min(cw * 0.72 / h.C, 26), gw = b * (h.C - 2.4), hAvail = groundY - 70 - b * 4.6;
+        const maxN = Math.max(1, ...flow.stats.perRep.map(r => r.n));
+        let ps = b * 1.5;
+        while (ps > 3 && Math.floor(gw / ps) * Math.floor(hAvail / (2 * ps)) < maxN) ps *= 0.95;
+        h.ps = ps;
+        h.Rb = Math.max(5, Math.ceil(Math.ceil(maxN / Math.floor(gw / ps)) * 2 * ps / b + 1.6));
+        h.tw = b * h.C; h.th = b * (h.Rb + 3);
+        h.tx = 0.02 * W + cw * j + (cw - h.tw) / 2; h.ty = groundY - h.th;
+      } else if (final) {
+        const cols = 2, rowsN = Math.ceil(k / cols), top = 190;
+        const cw = W / cols, ch = (H - top - 20) / rowsN;
         h.C = 9; h.Rb = 6;
-        const fr = narrow ? 0.6 : 0.7, b = Math.min(cw * (narrow ? 0.78 : 0.62) / h.C, ch * fr / (h.Rb + 3));
+        const fr = 0.5, b = Math.min(cw * 0.74 / h.C, ch * fr / (h.Rb + 3));
         h.tw = b * h.C; h.th = b * (h.Rb + 3);
         h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + (ch * fr - h.th);
       } else {
@@ -328,14 +342,14 @@ export function createFlow({ canvas, tooltip }) {
     labels = [];
     const { dots, leads, scored, stats } = flow;
     const final = s === STEP_NAMES.length - 1;
-    groundY = narrow ? H * 0.86 : H - Math.min(H * 0.2, 130);
+    groundY = narrow ? H - fs(66) : H - 92;
     placeHouses(final);
     const X = f => f * W, Y = f => f * H;
-    const sky = narrow ? Y(0.36) : (groundY - 40) * 0.5;
+    const sky = narrow ? Y(0.4) : (groundY - 40) * 0.5;
 
     // Skips on the ground, left: what was cleaned out, and what we chose not to pursue.
     const skipX = narrow ? [X(0.2), X(0.62)] : [X(0.07), X(0.215)];
-    const skipY = narrow ? Y(0.74) : groundY;
+    const skipY = narrow ? groundY - (houses[0]?.th || 0) - fs(26) : groundY;
     for (const [which, j] of [['clean', 0], ['skip', 1]]) {
       const ds = dots.filter(d => { const b = binOf(d); return b && b[3] === which && b[2] <= s; });
       if (!ds.length || final) { for (const d of ds) d.ta = 0; continue; }
@@ -400,22 +414,14 @@ export function createFlow({ canvas, tooltip }) {
       for (const h of houses) {
         const ds = leads.filter(d => d.owner === h.rep.id).sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || a.i - b.i);
         const b = h.tw / h.C;
-        const floors = crowd(ds, h.tx + b * 1.2, h.ty + b * 3.4, h.tw - b * 2.4, b * (h.Rb - 1.5), b * 0.95);
+        const floors = crowd(ds, h.tx + b * 1.2, h.ty + b * 3.4, h.tw - b * 2.4, b * (h.Rb - 1.5), h.ps || b * 0.95);
         h.floors = floors.slice(1).map(y => y - h.ty);
         for (const d of ds) d.color = d.tier;
-        const p = stats.perRep.find(r => r.id === h.rep.id);
-        const extra = (h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`) + (flow.week && !h.rep.partner && !narrow ? ` · quota ${h.rep.max}` : '') + ` · ${keur(p.ev)}`;
-        const base = h.ty + h.th + b * 0.75;
-        title(h.tx + h.tw / 2, base + fs(16), h.rep.name, p.n, { big: true });
-        note(h.tx + h.tw / 2, base + fs(16) + fs(21), extra);
       }
-      if (narrow) { note(W / 2, H - 70, `${stats.leads} leads assigned · expected ${keur(stats.ev)}.`, { size: 12 }); note(W / 2, H - 34, `Not pursued ${stats.bins.low + stats.bins.noroom} · cleaned out ${stats.cleaned}.`, { size: 12 }); }
-      else note(W / 2, H - 18, `${stats.leads} leads assigned, expected value ${keur(stats.ev)}. Not pursued: ${stats.bins.low} low score, ${stats.bins.noroom} medium without room. Cleaned out: ${stats.cleaned} rows.`, { size: 13 });
     }
     for (const d of dots) if (!final) d.pw = 0;
-    for (const h of houses) { if (!final) h.floors = []; h.lang = s === 6; h.final = final; h.count = final ? stats.perRep.find(r => r.id === h.rep.id).n : 0; }
-    if (s >= 4) labels.push({ kind: 'legend' });
-    labels.push({ kind: 'roles' });
+    for (const h of houses) { if (!final) h.floors = []; h.lang = s === 6; h.final = final; h.count = final ? stats.perRep.find(r => r.id === h.rep.id).n : 0; h.stat = stats.perRep.find(r => r.id === h.rep.id); }
+
     // Start each dot's tween from where it is now.
     for (const d of dots) {
       d.sx = d.x; d.sy = d.y; d.sa = d.a; d.t0 = now + (d.delay || 0) * 1000; d.dur = instant ? 0 : 1100 + hash(d.i + 21) * 500;
@@ -456,7 +462,7 @@ export function createFlow({ canvas, tooltip }) {
     const g = ctx.createLinearGradient(0, 0, 0, H);
     g.addColorStop(0, c.sky[0]); g.addColorStop(0.55, c.sky[1]); g.addColorStop(1, c.sky[2]);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    if (step === STEP_NAMES.length - 1) return drawWorld();
+    if (step === STEP_NAMES.length - 1 && narrow) return drawWorld();
     const b = narrow ? 34 : 18;
     // Stepped, blocky hills far away.
     ctx.fillStyle = c.hill;
@@ -568,12 +574,31 @@ export function createFlow({ canvas, tooltip }) {
       ctx.fillStyle = hexA(c.smoke, (1 - t) * 0.7);
       ctx.fillRect(x + (C - 2) * b + b * 0.4 - sz / 2 + Math.sin(t * 5 + k) * b * 0.3, wallY - 4 * b - t * b * 2.6 - sz, sz, sz);
     }
-    if (!final) {
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      const cx = x + h.w / 2;
-      ctx.font = `700 ${fs(13)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.labelInk;
-      ctx.fillText(h.rep.name, cx, groundY + fs(narrow ? 22 : 30));
-      langTags(h.rep.languages, cx, groundY + fs(narrow ? 40 : 46));
+    // Labels: the same on every step. Name and role, languages, and at the
+    // end how much of the weekly quota is used. The count sits above the roof.
+    const cx = x + h.w / 2, onEarth = !(final && narrow), base = onEarth ? groundY : y + h.h + b * 0.8;
+    const ink = onEarth ? c.labelInk : c.ink, soft = onEarth ? c.labelMuted : c.muted;
+    ctx.textBaseline = 'middle';
+    const role = ROLE_NAME[roleOf(h.rep)].replace(' manager', '');
+    ctx.font = `800 ${fs(13)}px Nunito, system-ui, sans-serif`; const nw = ctx.measureText(h.rep.name).width;
+    ctx.font = `600 ${fs(11)}px Nunito, system-ui, sans-serif`; const rw = narrow ? 0 : ctx.measureText(' · ' + role).width;
+    ctx.textAlign = 'left';
+    ctx.font = `800 ${fs(13)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = ink; ctx.fillText(h.rep.name, cx - (nw + rw) / 2, base + fs(17));
+    if (!narrow) { ctx.font = `600 ${fs(11)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = soft; ctx.fillText(' · ' + role, cx - (nw + rw) / 2 + nw, base + fs(17.5)); }
+    langTags(h.rep.languages, cx, base + fs(35), !onEarth);
+    if (final && h.stat) {
+      const quota = h.rep.max * (flow.week ? 1 : Math.max(1, flow.weeks.length)), used = h.stat.n;
+      const bw = Math.min(h.w, fs(120)), bh = fs(5), by = base + fs(51);
+      ctx.fillStyle = onEarth ? 'rgba(255,255,255,.25)' : c.badgeLine; roundRect(cx - bw / 2, by, bw, bh, bh / 2); ctx.fill();
+      ctx.fillStyle = used > quota ? '#ffb4a2' : onEarth ? '#ffffff' : h.color; roundRect(cx - bw / 2, by, bw * Math.min(1, used / quota), bh, bh / 2); ctx.fill();
+      ctx.textAlign = 'center'; ctx.font = `700 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = soft;
+      ctx.fillText(`${used} of ${quota}${flow.week ? ' this week' : ''}${h.rep.partner ? ' · partners' : ''}`, cx, by + fs(14));
+      // Count above the roof, in the rep's colour (on a phone the bar says it).
+      if (narrow) return;
+      ctx.font = `800 ${fs(14)}px Nunito, system-ui, sans-serif`;
+      const t = String(used), pw = ctx.measureText(t).width + fs(16), ph = fs(22), py = y - b * 1.2 - ph;
+      ctx.fillStyle = h.color; roundRect(cx - pw / 2, py, pw, ph, ph / 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillText(t, cx, py + ph / 2 + 0.5);
     }
   }
 
@@ -664,6 +689,8 @@ export function createFlow({ canvas, tooltip }) {
         ctx.globalAlpha = d.a;
         if (d.r) { ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.r); ctx.drawImage(img, -pw / 2, -pw, pw, pw * 2); ctx.restore(); }
         else ctx.drawImage(img, d.x - pw / 2, d.y - pw, pw, pw * 2);
+        // Hot leads carry a small gold star, so priority never depends on colour alone.
+        if (d.color === 'hot' && !d.r) { const u = Math.max(0.9, pw / 6), sx = d.x - u * 1.5, sy = d.y - pw - u * 3.4; ctx.fillStyle = '#ffcf3f'; ctx.fillRect(sx + u, sy, u, u * 3); ctx.fillRect(sx, sy + u, u * 3, u); }
         continue;
       }
       const sp = sprites[d.color] || sprites.lead;
@@ -691,6 +718,54 @@ export function createFlow({ canvas, tooltip }) {
     tooltip.style.top = (e.clientY + 16) + 'px';
   });
   canvas.addEventListener('mouseleave', () => { hover = null; tooltip.hidden = true; });
+  canvas.style.cursor = 'pointer';
+  canvas.addEventListener('click', e => {
+    if (!flow || !card) return;
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+    let best = (R * 3.2) ** 2, hit = null;
+    for (const d of flow.dots) { if (d.a < 0.3) continue; const dd = (d.x - x) ** 2 + (d.y - y) ** 2; if (dd < best) { best = dd; hit = d; } }
+    if (hit) return showCard(leadCard(hit));
+    const h = houses.find(h => x >= h.x - 10 && x <= h.x + h.w + 10 && y >= h.y - 40 && y <= (h.final && narrow ? h.y + h.h : groundY) + fs(70));
+    if (h) return showCard(houseCard(h));
+    card.hidden = true;
+  });
+  function showCard(html) {
+    card.innerHTML = `<button class="sc-close" aria-label="Close">×</button>${html}`;
+    card.hidden = false;
+    card.querySelector('.sc-close').onclick = () => { card.hidden = true; };
+  }
+  const human = t => esc(String(t || '').replace(/_/g, ' ').replace(/ -> /g, ' → ').replace(/; /g, ' · '));
+  function leadCard(d) {
+    const l = d.lead, raw = d.raw || {};
+    const name = l ? `${l.first_name} ${l.last_name}` : [raw.first_name, raw.last_name].filter(Boolean).join(' ') || d.ext || d.id;
+    const bin = binOf(d), out = bin && bin[2] <= step;
+    const rep = l && flow.team.find(t => t.id === l.owner_rep_id);
+    const status = out ? `${bin[3] === 'clean' ? 'Cleaned out' : 'Not pursued'}: ${human(d.reason)}` : step === STEP_NAMES.length - 1 && rep ? `Assigned to ${esc(rep.name)}` : step >= 4 && l ? 'Selected, on its way to a rep' : 'Still in the pool';
+    const rows = [
+      d.tier && step >= 4 ? ['Priority', `<span class="dot ${d.tier}"></span>${TIER_NAME[d.tier]}`] : null,
+      d.score != null && step >= 4 ? ['Win chance', `${Math.round(d.score * 100)}%`] : null,
+      l ? ['Language', esc(l.language)] : null,
+      l ? ['Service', human(l.service)] : null,
+      l && rep && step >= 6 ? ['Rep', `${esc(rep.name)} · ${ROLE_NAME[roleOf(rep)]}`] : null,
+      l && step >= 6 ? ['Expected', keur(+l.expected_value_eur)] : null,
+    ].filter(Boolean);
+    return `<small class="sc-over">Lead · ${esc(d.ext || d.id)}</small><h4>${esc(name)}</h4><p class="sc-status">${status}</p>
+      <dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      ${l && step >= 6 ? `<p class="sc-why"><b>Why this rep</b>${human(l.assignment_reason)}</p>` : ''}`;
+  }
+  function houseCard(h) {
+    const p = flow.stats.perRep.find(r => r.id === h.rep.id);
+    const quota = h.rep.max * (flow.week ? 1 : Math.max(1, flow.weeks.length));
+    const mine = flow.leads.filter(d => d.owner === h.rep.id).sort((a, b) => b.score - a.score);
+    const med = mine.filter(d => d.tier === 'standard').length, low = mine.filter(d => d.tier === 'low').length;
+    return `<small class="sc-over" style="color:${h.color}">${ROLE_NAME[roleOf(h.rep)]}</small><h4>${esc(h.rep.name)}</h4>
+      <p class="sc-status">${h.rep.languages.map(x => `<span class="tag">${esc(x.toUpperCase())}</span>`).join('')} ${esc(h.rep.services.map(x => x.replace(/_/g, ' ')).join(', '))}</p>
+      <div class="sc-stats"><div><b>${p.n}</b><small>assigned</small></div><div><b>${quota}</b><small>${flow.week ? 'weekly quota' : 'quota, all weeks'}</small></div><div><b>${Math.max(0, quota - p.n)}</b><small>room left</small></div></div>
+      <span class="sc-bar"><i style="width:${Math.min(100, p.n / quota * 100).toFixed(0)}%;background:${h.color}"></i></span>
+      <dl><div><dt>Priority</dt><dd><span class="dot hot"></span>${p.hot} hot · <span class="dot standard"></span>${med} medium${low ? ` · <span class="dot low"></span>${low} low` : ''}</dd></div><div><dt>Expected</dt><dd>${keur(p.ev)}</dd></div></dl>
+      ${mine.length ? `<ol class="sc-list">${mine.map(d => `<li><span class="dot ${d.tier}"></span>${esc(d.lead.first_name)} ${esc(d.lead.last_name)}<small>${Math.round(d.score * 100)}%</small></li>`).join('')}</ol>` : '<p class="sc-status">No leads in this view.</p>'}`;
+  }
 
   function describe(d) {
     const head = `<b>${esc(d.ext || d.id)}</b> <span class="t-mute">${esc(d.type.replace('lead.', ''))}</span>`;
@@ -703,7 +778,7 @@ export function createFlow({ canvas, tooltip }) {
     return `${head}<br>${esc(rep ? rep.name : d.owner)} · ${TIER_NAME[d.tier]}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
   }
 
-  window.addEventListener('resize', () => resize());
+  window.addEventListener('resize', () => { if (card) card.hidden = true; resize(); });
   // The step text changes height from step to step; keep the scene as tall.
   let lastSide = 0;
   if (window.ResizeObserver && canvas.parentElement?.previousElementSibling) new ResizeObserver(([e]) => {
@@ -719,7 +794,7 @@ export function createFlow({ canvas, tooltip }) {
     const side = canvas.parentElement.previousElementSibling;
     if (side.offsetHeight && side.getBoundingClientRect().top === canvas.parentElement.getBoundingClientRect().top) cssH = Math.max(cssH, side.offsetHeight);
     if (Math.abs(parseFloat(canvas.style.height || 0) - cssH) < 2) return;
-    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 1.7;
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 3.6; PW = R * 2;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr); canvas.style.height = cssH + 'px';
     makeSprites();
@@ -738,7 +813,7 @@ export function createFlow({ canvas, tooltip }) {
       if (first || !raf) raf = requestAnimationFrame(frame);
     },
     go(s) {
-      step = s;
+      step = s; if (card) card.hidden = true;
       layout(s, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     },
     get step() { return step; },
