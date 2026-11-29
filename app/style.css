@@ -169,3 +169,12 @@ th{background:var(--soft);font:800 12px var(--body);position:sticky;top:0}
 @media (prefers-reduced-motion:reduce){.drop{transition:none}}
 
 @media (prefers-color-scheme:dark){.flow-stage{background:linear-gradient(#0f1530,#1b1f45 55%,#151a38)}}
+
+/* Week tabs above the journey */
+.weektabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.weektabs button{display:grid;gap:0;text-align:left;font:inherit;border:1px solid var(--hair);background:var(--card);color:var(--ink);border-radius:14px;padding:8px 16px;cursor:pointer;box-shadow:var(--shadow);transition:transform .12s}
+.weektabs button:hover{transform:translateY(-1px)}
+.weektabs button b{font-size:14.5px}
+.weektabs button small{font-size:12px;color:var(--muted)}
+.weektabs button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.weektabs button[aria-selected="true"] small{color:rgba(255,255,255,.85)}

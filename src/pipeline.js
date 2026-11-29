@@ -5,7 +5,7 @@ import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
 import { scoreLead, tierOf } from './score.js';
 import { parseTeam, route } from './route.js';
-import { isoUtc, lisbonParts, lisbonToUtc, weekOf } from './time.js';
+import { isoUtc, lisbonParts, lisbonToUtc, weekOf, workWeekOf } from './time.js';
 
 export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
   'country', 'language', 'service', 'project_stage', 'source', 'utm_source', 'utm_campaign', 'gclid', 'fbclid',
@@ -86,7 +86,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   // standard leads only while a fitting rep has quota left; low leads are not
   // pursued. Not pursued leads go to rejected.csv with the reason.
   for (const lead of imported) { const s = scoreLead(model, lead); lead.score = s.score; lead.expected = s.expected; lead.tier = tierOf(model, s.score); }
-  const workWeek = l => { const p = lisbonParts(l.created_at); const skip = p.weekday === 'Sat' ? 2 : p.weekday === 'Sun' ? 1 : 0; return weekOf(new Date(l.created_at.getTime() + skip * 86400000)); };
+  const workWeek = l => workWeekOf(l.created_at);
   const weeks = [...new Set(imported.map(workWeek))].sort();
   const crm = [];
   const notPursued = [];

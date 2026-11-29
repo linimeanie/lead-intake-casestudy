@@ -2,7 +2,7 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=9';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=10';
 import { renderLearnings } from './learn.js?v=9';
 
 const $ = id => document.getElementById(id);
@@ -13,7 +13,7 @@ const pct = v => Math.round(v * 100) + '%';
 const n = v => Number(v).toLocaleString('en-US');
 
 let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
-let flowView, flowData, playing = 0;
+let flowView, flowData, playing = 0, curWeek = null, flowTeam = null;
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last, lastCsv })); } catch { /* storage full or blocked: keep in memory only */ } }
@@ -115,11 +115,32 @@ function render() {
   $('n-rej').textContent = `${n(last.rejected.length)} rows, incl. not pursued`;
   $('n-rep').textContent = 'per rep, actions for the CRM';
   const team = parseTeam(parseCsv(teamCsv).rows);
-  flowData = buildFlow(lastCsv, last, team, model);
+  flowTeam = team;
+  const all = buildFlow(lastCsv, last, team, model);
+  if (!all.weeks.includes(curWeek) && curWeek !== 'all') curWeek = all.weeks[0] || 'all';
+  renderWeekTabs(all);
+  flowData = curWeek === 'all' ? all : buildFlow(lastCsv, last, team, model, curWeek);
   $('flow-steps').innerHTML = STEP_NAMES.map((nm, i) => `<li><button data-s="${i}"><span>${i + 1}</span>${nm}</button></li>`).join('');
   flowView.load(flowData);
   goStep(0);
   renderLearnings($('learn-body'), { history, spend, model, last, team });
+}
+
+// Week tabs: each week is worked with its own quota, so each tab is a full run
+// of the journey for the rows of that week.
+function renderWeekTabs(all) {
+  const el = $('weektabs');
+  el.hidden = all.weeks.length < 2;
+  el.innerHTML = [...all.weeks.map(w => { const l = all.weekLabel[w]; return `<button role="tab" data-week="${w}" aria-selected="${w === curWeek}"><b>${l.name}</b><small>${l.days}</small></button>`; }),
+    `<button role="tab" data-week="all" aria-selected="${curWeek === 'all'}"><b>All weeks</b><small>whole file</small></button>`].join('');
+  el.onclick = e => {
+    const b = e.target.closest('[data-week]'); if (!b || b.dataset.week === curWeek) return;
+    stopPlay(); curWeek = b.dataset.week;
+    for (const x of el.querySelectorAll('[data-week]')) x.setAttribute('aria-selected', x.dataset.week === curWeek);
+    const keep = flowView.step;
+    flowData = buildFlow(lastCsv, last, flowTeam, model, curWeek === 'all' ? null : curWeek);
+    flowView.load(flowData); goStep(keep);
+  };
 }
 
 function goStep(i) {

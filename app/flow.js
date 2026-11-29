@@ -5,6 +5,7 @@
 // out lands in one of two skips on the left: "cleaned out" and "not pursued".
 import { parseCsv } from '../src/csv.js';
 import { tierOf } from '../src/score.js';
+import { parseUtc, lisbonToUtc, weekOf, workWeekOf, addDays } from '../src/time.js';
 
 export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Score', 'Select', 'Language', 'Assign'];
 
@@ -34,7 +35,7 @@ export function categoryOf(r) {
 }
 
 // Work out what happened to every input row, using the pipeline's own result.
-export function buildFlow(eventsCsv, result, team, model) {
+export function buildFlow(eventsCsv, result, team, model, week = null) {
   const rows = parseCsv(eventsCsv).rows;
   const crmById = new Map(result.crm.map(r => [r.external_id, r]));
   const mergedInto = new Map();
@@ -49,7 +50,7 @@ export function buildFlow(eventsCsv, result, team, model) {
   }
   const notPursued = ext => (rejByExt.get(ext) || '').startsWith('not pursued') && !/merged into/.test(rejByExt.get(ext));
   const seen = new Set();
-  const dots = rows.map((r, i) => {
+  let dots = rows.map((r, i) => {
     const id = String(r.event_id || '').trim() || 'row' + i;
     const ext = String(r.external_id || '').trim();
     const type = String(r.event_type || '').trim().toLowerCase();
@@ -83,6 +84,16 @@ export function buildFlow(eventsCsv, result, team, model) {
     return d;
   });
 
+  // Which working week each row belongs to. A selected lead counts in the week
+  // its rep starts on it (that is where the weekly quota is used); every other
+  // row in the week it arrived (after Friday 19:00 = next week).
+  for (const d of dots) {
+    if (d.lead) { const [dt, hm] = d.lead.assigned_at_lisbon.split(' '); const [h, m] = hm.split(':').map(Number); d.week = weekOf(lisbonToUtc(dt, h * 60 + m)); }
+    else { const t = parseUtc(d.raw.occurred_at_utc); d.week = t ? workWeekOf(t) : ''; }
+  }
+  const weeks = [...new Set(dots.map(d => d.week).filter(Boolean))].sort();
+  const allDots = dots;
+  if (week) dots = dots.filter(d => d.week === week);
   const leads = dots.filter(d => d.fate === 'lead');
   const scored = dots.filter(d => d.fate === 'lead' || d.fate === 'low' || d.fate === 'noroom');
   for (const d of scored) d.tier = tierOf(model, d.score);
@@ -91,7 +102,7 @@ export function buildFlow(eventsCsv, result, team, model) {
   const pool = team.filter(t => !t.partner);
   const s = result.summary;
   const stats = {
-    events: rows.length, leads: leads.length, scored: scored.length,
+    events: dots.length, leads: leads.length, scored: scored.length,
     cleaned: dots.length - scored.length,
     bins: Object.fromEntries(BINS.map(([k]) => [k, n(dots, d => d.fate === k)])),
     tiers: Object.fromEntries(TIERS.map(k => [k, n(scored, d => d.tier === k)])),
@@ -103,7 +114,21 @@ export function buildFlow(eventsCsv, result, team, model) {
       partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue') })),
     openDays: s.open_days,
   };
-  return { dots, leads, scored, stats, team, model };
+  return { dots, leads, scored, stats, team, model, week, weeks, weekLabel: weekLabel(weeks, allDots) };
+}
+
+// Tab labels: "Week 1 · 16–20 Nov". A week that only holds rows from the
+// weekend before it is labelled as carried over.
+function weekLabel(weeks, dots) {
+  const fmt = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return Object.fromEntries(weeks.map((w, j) => {
+    const fri = addDays(w, 4);
+    const dates = dots.filter(d => d.week === w).map(d => String(d.raw.occurred_at_utc).slice(0, 10)).sort();
+    const last = dates[dates.length - 1] || fri;
+    // A week the file stops in the middle of is shown as partial.
+    const days = last < fri ? `Fri ${fmt(addDays(w, -3))} eve – ${fmt(last)}, file ends` : `${fmt(w).split(' ')[0]}–${fmt(fri)}`;
+    return [w, { name: `Week ${j + 1}`, days }];
+  }));
 }
 
 // ---------------------------------------------------------------- renderer
@@ -114,7 +139,9 @@ const THEMES = {
     raw: '#9aa3b8', out: '#c4c9d6', lead: '#5b8def', de: '#5b8def', en: '#ef6f8e', pt: '#26b3a3',
     hot: '#ff8a3d', standard: '#5b8def', low: '#b49cf0',
     ink: '#24223a', muted: '#7b7893', badge: 'rgba(255,255,255,.85)', badgeLine: 'rgba(36,34,58,.08)',
-    wall: '#ffffff', wallSide: '#e9e4f2', window: '#2c2a4a', glow: '#ffd27a', glass: 'rgba(255,255,255,.92)', shadow: 'rgba(60,40,110,.16)', skip: '#cfd3de',
+    wall: '#ffffff', wallSide: '#e9e4f2', window: '#2c2a4a', glow: '#ffd27a', glass: 'rgba(255,255,255,.92)', shadow: 'rgba(60,40,110,.14)', skip: '#9aa1b5',
+    plank: '#d9b27c', plankSide: '#b38b57', log: '#8a6237', door: '#7a5230', pane: '#a9d8ee', stone: '#9b9aa6', glassFill: 'rgba(235,246,252,.95)',
+    grass: '#6fbf4e', grassTop: '#8ad460', earth: '#9b7148', labelInk: '#fff8ef', labelMuted: 'rgba(255,248,239,.85)',
   },
   dark: {
     sky: ['#0f1530', '#1b1f45', '#2a2357'], ground: '#151a38', groundLine: '#2c3363', hill: 'rgba(120,110,220,.10)',
@@ -122,6 +149,8 @@ const THEMES = {
     hot: '#ffa45c', standard: '#7aa5ff', low: '#c3aefc',
     ink: '#eef0ff', muted: '#a3a6c9', badge: 'rgba(30,34,70,.85)', badgeLine: 'rgba(255,255,255,.08)',
     wall: '#2a3060', wallSide: '#20264f', window: '#11152f', glow: '#ffcf6e', glass: 'rgba(20,24,52,.92)', shadow: 'rgba(0,0,0,.35)', skip: '#4a5277',
+    plank: '#8f7350', plankSide: '#6d5639', log: '#5a4025', door: '#4a321c', pane: '#3b5a78', stone: '#5d5c6e', glassFill: 'rgba(18,22,48,.95)',
+    grass: '#3f7a32', grassTop: '#58983f', earth: '#5a4129', labelInk: '#fff8ef', labelMuted: 'rgba(255,248,239,.8)',
   },
 };
 export const HOUSE_COLORS = ['#5b8def', '#ef6f8e', '#26b3a3', '#f2a541', '#8e6cf0', '#e05fb4'];
@@ -149,17 +178,15 @@ export function createFlow({ canvas, tooltip }) {
   // A soft, lit dot per colour, drawn once and stamped many times.
   function makeSprites() {
     c = THEMES[isDark() ? 'dark' : 'light'];
-    const scale = (canvas.width / W) || 1, r = R * scale, size = Math.ceil(r * 4);
+    const scale = (canvas.width / W) || 1, r = R * scale, size = Math.ceil(r * 2.4);
     sprites = {};
     for (const k of ['raw', 'out', 'lead', 'de', 'en', 'pt', 'hot', 'standard', 'low']) {
+      // A tiny bevelled block: light top-left edge, dark bottom-right edge.
       const cv = document.createElement('canvas'); cv.width = cv.height = size;
-      const g = cv.getContext('2d'), m = size / 2;
-      const halo = g.createRadialGradient(m, m, r * 0.6, m, m, r * 2);
-      halo.addColorStop(0, hexA(c[k], k === 'out' ? 0 : 0.28)); halo.addColorStop(1, hexA(c[k], 0));
-      g.fillStyle = halo; g.fillRect(0, 0, size, size);
-      const body = g.createRadialGradient(m - r * 0.35, m - r * 0.4, r * 0.1, m, m, r);
-      body.addColorStop(0, mix(c[k], '#ffffff', 0.45)); body.addColorStop(1, c[k]);
-      g.fillStyle = body; g.beginPath(); g.arc(m, m, r, 0, Math.PI * 2); g.fill();
+      const g = cv.getContext('2d'), o = (size - r * 2) / 2, a = r * 2, e = Math.max(1, a * 0.18);
+      g.fillStyle = c[k]; g.fillRect(o, o, a, a);
+      g.fillStyle = mix(c[k], '#ffffff', 0.4); g.fillRect(o, o, a, e); g.fillRect(o, o, e, a);
+      g.fillStyle = mix(c[k], '#000000', 0.28); g.fillRect(o, o + a - e, a, e); g.fillRect(o + a - e, o, e, a);
       sprites[k] = { cv, size: size / scale };
     }
   }
@@ -198,19 +225,25 @@ export function createFlow({ canvas, tooltip }) {
   const title = (x, y, text, count, o = {}) => labels.push({ kind: 'title', x, y, text, count, ...o });
   const note = (x, y, text, o = {}) => labels.push({ kind: 'note', x, y, text, ...o });
 
-  // Houses: a street along the ground during the journey, a big 3 x 2 grid at the end.
+  // Houses are built from blocks: C blocks wide, Rb rows of wall, 3 rows of
+  // stepped roof. A street along the ground during the journey; at the end
+  // bigger houses in a 3 x 2 grid with a glass front to see the leads inside.
   function placeHouses(final) {
     const k = flow.team.length;
     houses.forEach((h, j) => {
       if (final) {
         const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols), top = narrow ? 80 : 46;
-        const cw = W / cols, ch = (H - top - (narrow ? 120 : 60)) / rowsN;
-        h.tw = cw * (narrow ? 0.66 : 0.56); h.th = ch * 0.66;
-        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + ch * 0.04;
+        const cw = W / cols, ch = (H - top - (narrow ? 120 : 64)) / rowsN;
+        h.C = 9; h.Rb = 6;
+        const b = Math.min(cw * (narrow ? 0.8 : 0.66) / h.C, ch * 0.74 / (h.Rb + 3));
+        h.tw = b * h.C; h.th = b * (h.Rb + 3);
+        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + (ch * 0.74 - h.th);
       } else {
         const x0 = narrow ? 0.05 : 0.32, x1 = 0.98, cw = (x1 - x0) * W / k;
-        h.tw = cw * (narrow ? 0.7 : 0.62); h.th = h.tw * 0.95;
-        h.tx = x0 * W + cw * j + (cw - h.tw) / 2; h.ty = groundY - h.th;
+        h.C = 6; h.Rb = 4;
+        const b = cw * (narrow ? 0.66 : 0.56) / h.C;
+        h.tw = b * h.C; h.th = b * (h.Rb + 3);
+        h.tx = x0 * W + cw * j + (cw - h.tw) / 2 - b * 0.4; h.ty = groundY - h.th;
       }
     });
   }
@@ -292,11 +325,11 @@ export function createFlow({ canvas, tooltip }) {
     } else if (final) {
       for (const h of houses) {
         const ds = leads.filter(d => d.owner === h.rep.id).sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || a.i - b.i);
-        const roof = h.th * 0.34, pad = h.tw * 0.07;
-        grid(ds, h.tx + pad, h.ty + roof + pad, h.tw - pad * 2, h.th - roof - pad * 1.6);
+        const b = h.tw / h.C;
+        grid(ds, h.tx + b * 1.25, h.ty + b * 3.35, h.tw - b * 2.5, b * (h.Rb - 1.7));
         for (const d of ds) d.color = d.tier;
         const p = stats.perRep.find(r => r.id === h.rep.id);
-        const extra = h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`;
+        const extra = (h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.n - p.hot} medium`) + (flow.week && !h.rep.partner ? ` · quota ${h.rep.max}` : '');
         title(h.tx + h.tw / 2, h.ty + h.th + 22, h.rep.name, p.n, { big: true });
         note(h.tx + h.tw / 2, h.ty + h.th + 44, extra);
       }
@@ -341,56 +374,76 @@ export function createFlow({ canvas, tooltip }) {
     g.addColorStop(0, c.sky[0]); g.addColorStop(0.55, c.sky[1]); g.addColorStop(1, c.sky[2]);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     if (step === STEP_NAMES.length - 1) return;
-    // Soft hills and the ground the houses stand on.
+    const b = narrow ? 34 : 18;
+    // Stepped, blocky hills far away.
     ctx.fillStyle = c.hill;
-    ctx.beginPath(); ctx.moveTo(0, groundY);
-    ctx.bezierCurveTo(W * 0.2, groundY - 70, W * 0.4, groundY - 20, W * 0.6, groundY - 55);
-    ctx.bezierCurveTo(W * 0.75, groundY - 85, W * 0.9, groundY - 30, W, groundY - 45);
-    ctx.lineTo(W, groundY); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = c.ground; ctx.fillRect(0, groundY, W, H - groundY);
-    ctx.fillStyle = c.groundLine; ctx.fillRect(0, groundY, W, 2);
+    for (let x = 0, i = 0; x < W; x += b, i++) {
+      const hgt = Math.round((Math.sin(i * 0.35) * 0.5 + 0.5) * 3 + (Math.sin(i * 0.11 + 1) * 0.5 + 0.5) * 3) * b * 0.6;
+      ctx.fillRect(x, groundY - hgt, b, hgt);
+    }
+    // A row of grass blocks with earth underneath.
+    for (let x = 0, i = 0; x < W; x += b, i++) {
+      for (let y = groundY, r = 0; y < H; y += b, r++) {
+        const n = hash(i * 7 + r * 13) * 0.08 - 0.04;
+        ctx.fillStyle = shade(r === 0 ? c.grass : c.earth, n);
+        ctx.fillRect(x, y, b, b);
+        if (r === 0) { ctx.fillStyle = shade(c.grassTop, n); ctx.fillRect(x, y, b, b * 0.34); }
+        ctx.fillStyle = 'rgba(0,0,0,.06)'; ctx.fillRect(x + b - 1, y, 1, b); ctx.fillRect(x, y + b - 1, b, 1);
+      }
+    }
+  }
+
+  // One block with a bevel, so flat colour reads as a cube face.
+  function block(x, y, s, col, n = 0) {
+    const e = Math.max(1, s * 0.12);
+    ctx.fillStyle = shade(col, n); ctx.fillRect(x, y, s + 0.5, s + 0.5);
+    ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(x, y, s, e); ctx.fillRect(x, y, e, s);
+    ctx.fillStyle = 'rgba(0,0,0,.18)'; ctx.fillRect(x, y + s - e, s, e); ctx.fillRect(x + s - e, y, e, s);
   }
 
   function drawHouse(h) {
-    const final = h.final, roof = h.h * 0.34, body = h.h - roof, side = final ? 0 : h.w * 0.16;
-    const x = h.x, y = h.y, w = h.w;
-    // Ground shadow.
-    ctx.fillStyle = c.shadow;
-    ctx.beginPath(); ctx.ellipse(x + w / 2 + side / 2, y + h.h + 2, w * 0.62, Math.max(4, h.h * 0.05), 0, 0, Math.PI * 2); ctx.fill();
-    // Side wall (depth).
-    if (side) {
-      ctx.fillStyle = c.wallSide;
-      ctx.beginPath(); ctx.moveTo(x + w, y + roof); ctx.lineTo(x + w + side, y + roof - side * 0.5); ctx.lineTo(x + w + side, y + h.h - side * 0.5); ctx.lineTo(x + w, y + h.h); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = shade(h.color, -0.25);
-      ctx.beginPath(); ctx.moveTo(x + w / 2, y); ctx.lineTo(x + w / 2 + side, y - side * 0.5); ctx.lineTo(x + w + side + w * 0.06, y + roof - side * 0.5); ctx.lineTo(x + w + w * 0.06, y + roof); ctx.closePath(); ctx.fill();
+    const final = h.final, C = h.C || 6, Rb = h.Rb || 4, b = h.w / C;
+    const x = h.x, y = h.y, wallY = y + 3 * b, seed = h.rep.id.length * 7 + houses.indexOf(h) * 31;
+    // Shadow on the ground.
+    ctx.fillStyle = c.shadow; ctx.fillRect(x - b * 0.2, y + h.h - b * 0.1, h.w + b * 1.2, b * 0.35);
+    // Side face, set back: a darker strip gives the house depth.
+    const d = b * 0.6;
+    if (!final) for (let r = 0; r < Rb; r++) block(x + h.w, wallY + r * b - d * 0.5, d, c.plankSide, (hash(seed + r) - 0.5) * 0.08);
+    // Front wall: wooden planks with log corners.
+    for (let r = 0; r < Rb; r++) for (let q = 0; q < C; q++) {
+      const corner = q === 0 || q === C - 1;
+      block(x + q * b, wallY + r * b, b, corner ? c.log : c.plank, (hash(seed + r * 17 + q * 3) - 0.5) * 0.12);
     }
-    // Front wall.
-    const wg = ctx.createLinearGradient(0, y + roof, 0, y + h.h);
-    wg.addColorStop(0, final ? c.glass : c.wall); wg.addColorStop(1, final ? c.glass : mix(c.wall, c.wallSide, 0.5));
-    ctx.fillStyle = wg; roundRect(x, y + roof, w, body, Math.min(8, w * 0.05)); ctx.fill();
-    ctx.strokeStyle = hexA(h.color, final ? 0.55 : 0.0); ctx.lineWidth = 2; if (final) ctx.stroke();
-    // Roof with a soft gradient.
-    const rg = ctx.createLinearGradient(0, y, 0, y + roof);
-    rg.addColorStop(0, mix(h.color, '#ffffff', 0.18)); rg.addColorStop(1, shade(h.color, -0.08));
-    ctx.fillStyle = rg;
-    ctx.beginPath(); ctx.moveTo(x - w * 0.06, y + roof); ctx.lineTo(x + w / 2, y); ctx.lineTo(x + w * 1.06, y + roof); ctx.closePath(); ctx.fill();
-    if (!final) {
-      // Chimney, door and two windows; windows glow when the language step lights them.
-      ctx.fillStyle = shade(h.color, -0.15); ctx.fillRect(x + w * 0.7, y + roof * 0.25, w * 0.1, roof * 0.45);
+    if (final) {
+      // A big glass front to look inside, framed by the planks.
+      ctx.fillStyle = c.glassFill; ctx.fillRect(x + b, wallY + b * 0.35, h.w - 2 * b, b * (Rb - 1.2));
+      ctx.strokeStyle = hexA(h.color, 0.8); ctx.lineWidth = Math.max(1.5, b * 0.08); ctx.strokeRect(x + b, wallY + b * 0.35, h.w - 2 * b, b * (Rb - 1.2));
+    } else {
+      // Two glass windows and a door.
       const lit = h.lang;
-      const win = (wx, wy, ww, wh) => {
-        if (lit) { const gg = ctx.createRadialGradient(wx + ww / 2, wy + wh / 2, 1, wx + ww / 2, wy + wh / 2, ww * 1.6); gg.addColorStop(0, hexA(c.glow, 0.55)); gg.addColorStop(1, hexA(c.glow, 0)); ctx.fillStyle = gg; ctx.fillRect(wx - ww, wy - wh, ww * 3, wh * 3); }
-        ctx.fillStyle = lit ? c.glow : c.window; roundRect(wx, wy, ww, wh, 2); ctx.fill();
-      };
-      win(x + w * 0.14, y + roof + body * 0.2, w * 0.24, body * 0.3);
-      win(x + w * 0.62, y + roof + body * 0.2, w * 0.24, body * 0.3);
-      ctx.fillStyle = shade(h.color, -0.1); roundRect(x + w * 0.4, y + h.h - body * 0.48, w * 0.2, body * 0.48, 3); ctx.fill();
-      // Name plate under the house.
+      for (const q of [1, C - 2]) {
+        if (lit) { const gg = ctx.createRadialGradient(x + q * b + b / 2, wallY + b * 1.5, 1, x + q * b + b / 2, wallY + b * 1.5, b * 1.6); gg.addColorStop(0, hexA(c.glow, 0.6)); gg.addColorStop(1, hexA(c.glow, 0)); ctx.fillStyle = gg; ctx.fillRect(x + q * b - b, wallY, b * 3, b * 3); }
+        block(x + q * b + b * 0.12, wallY + b * 1.12, b * 0.76, lit ? c.glow : c.pane);
+      }
+      const dq = Math.floor(C / 2) - (C % 2 ? 0 : 1) + (C % 2 ? 0 : 0.5);
+      block(x + dq * b, wallY + (Rb - 2) * b, b, c.door, -0.04); block(x + dq * b, wallY + (Rb - 1) * b, b, c.door, -0.1);
+      ctx.fillStyle = c.glow; ctx.fillRect(x + dq * b + b * 0.72, wallY + (Rb - 1.5) * b, b * 0.12, b * 0.12);
+    }
+    // Stepped roof in the rep's colour: 3 rows, each narrower.
+    const roofRows = [[C + 2, 0], [C, 1], [C - 2, 2]];
+    for (const [cols, r] of roofRows) {
+      const rx = x + (C - cols) / 2 * b, ry = wallY - (r + 1) * b;
+      for (let q = 0; q < cols; q++) block(rx + q * b, ry, b, h.color, (hash(seed + r * 11 + q) - 0.5) * 0.1 - r * 0.04);
+    }
+    // Chimney.
+    if (!final) block(x + (C - 2) * b, wallY - 4 * b, b * 0.8, c.stone, 0);
+    if (!final) {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.font = `700 ${fs(13)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.ink;
-      ctx.fillText(h.rep.name, x + w / 2 + side / 2, groundY + fs(16));
-      ctx.font = `600 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.muted;
-      ctx.fillText(h.rep.partner ? 'partners + queue' : `${h.rep.languages.join(' · ')}${narrow ? '' : ' · ' + h.rep.seniority}`, x + w / 2 + side / 2, groundY + fs(31));
+      const cx = x + h.w / 2;
+      ctx.font = `700 ${fs(13)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.labelInk;
+      ctx.fillText(h.rep.name, cx, groundY + fs(narrow ? 22 : 30));
+      ctx.font = `600 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.labelMuted;
+      ctx.fillText(h.rep.partner ? 'partners + queue' : `${h.rep.languages.join(' · ')}${narrow ? '' : ' · ' + h.rep.seniority}`, cx, groundY + fs(narrow ? 38 : 45));
     }
   }
 
@@ -400,8 +453,8 @@ export function createFlow({ canvas, tooltip }) {
     ctx.textBaseline = 'middle';
     if (l.kind === 'skip') {
       // A small skip (waste container) under the heap.
-      const w = narrow ? 150 : 74, h = narrow ? 22 : 12;
-      ctx.fillStyle = c.skip; ctx.beginPath(); ctx.moveTo(l.x - w / 2, l.y - h); ctx.lineTo(l.x + w / 2, l.y - h); ctx.lineTo(l.x + w / 2 - 6, l.y); ctx.lineTo(l.x - w / 2 + 6, l.y); ctx.closePath(); ctx.fill();
+      const bs = narrow ? 18 : 9, n = narrow ? 9 : 9;
+      for (let q = 0; q < n; q++) block(l.x - n * bs / 2 + q * bs, l.y - bs, bs, c.skip, (q % 2) * 0.05);
       return;
     }
     if (l.kind === 'legend') {

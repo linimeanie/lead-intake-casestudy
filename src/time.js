@@ -59,4 +59,13 @@ export function addDays(date, n) {
 const WD = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
 export function weekOf(d) { const p = lisbonParts(d); return addDays(p.date, -WD[p.weekday]); }
 
+// The working week a lead belongs to: the week it arrives in, unless it
+// arrives after the last rep stops on Friday (19:00 Lisbon) or at the
+// weekend; then nobody can start before Monday, so it is next week's lead.
+export function workWeekOf(d) {
+  const p = lisbonParts(d), wk = weekOf(d);
+  const late = p.weekday === 'Sat' || p.weekday === 'Sun' || (p.weekday === 'Fri' && p.minutes >= 19 * 60);
+  return late ? addDays(wk, 7) : wk;
+}
+
 export const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

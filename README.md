@@ -84,7 +84,20 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 341: all 133 hot, 203 medium and 5 partner leads. Not pursued: 141 low, 56 medium with no rep free that week. Per rep: Ferdinand 54, Moritz 53, Leo 44, Carla 60, Sarah 32, Caro 98 (97 partner, 1 queue).
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 340: all 133 hot, 202 medium and 5 partner leads with a low score. Not pursued: 141 low, 57 medium with no rep free that week. Per rep: Ferdinand 54, Moritz 53, Leo 44, Carla 60, Sarah 32, Caro 97 (all partner leads; no hot lead had to queue).
+
+Per working week (a lead arriving after Friday 19:00 or at the weekend belongs to the next week). Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15.
+
+| Rep | Week 1 (16–20 Nov) | Week 2 (23–27 Nov) | Week 3 (Fri 27 eve – 1 Dec, file ends) |
+|---|---|---|---|
+| Ferdinand | 25 | 25 | 4 |
+| Moritz | 25 | 25 | 3 |
+| Leo | 20 | 20 | 4 |
+| Carla | 20 | 20 | 20 |
+| Sarah | 15 | 15 | 2 |
+| Caro (partners + queue) | 27 | 62 | 8 |
+
+The web app has a tab per week to replay the journey for that week alone.
 
 ## Before production
 - Read events from the source and write to the CRM API instead of files; mark events as seen only after the CRM accepted them, so a crash means a retry, not a lost lead.
