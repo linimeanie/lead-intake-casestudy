@@ -35,9 +35,16 @@ try {
   writeFileSync(join(outDir, 'crm_import.csv'), result.crmCsv);
   writeFileSync(join(outDir, 'rejected.csv'), result.rejectedCsv);
   writeFileSync(join(outDir, 'run_report.txt'), result.report);
+  // The same files per work week, e.g. weeks/week1_2026-11-16/crm_import.csv.
+  result.byWeek.forEach((w, i) => {
+    const dir = join(outDir, 'weeks', `week${i + 1}_${w.week}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'crm_import.csv'), w.crmCsv);
+    writeFileSync(join(dir, 'rejected.csv'), w.rejectedCsv);
+  });
   writeFileSync(statePath, JSON.stringify(result.state));
   console.log(result.report);
-  console.log(`Wrote ${join(outDir, 'crm_import.csv')}, rejected.csv and run_report.txt. State: ${statePath}`);
+  console.log(`Wrote ${join(outDir, 'crm_import.csv')}, rejected.csv and run_report.txt, plus one folder per week in ${join(outDir, 'weeks')}. State: ${statePath}`);
 } catch (e) {
   console.error('Error: ' + e.message);
   process.exit(1);

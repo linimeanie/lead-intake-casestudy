@@ -5,7 +5,7 @@ import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
 import { scoreLead, tierOf } from './score.js';
 import { parseTeam, route } from './route.js';
-import { isoUtc, lisbonParts, lisbonToUtc, workWeekOf } from './time.js';
+import { isoUtc, lisbonParts, lisbonToUtc, workWeekOf, parseUtc } from './time.js';
 
 export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
   'country', 'language', 'service', 'project_stage', 'source', 'utm_source', 'utm_campaign', 'gclid', 'fbclid',
@@ -141,8 +141,24 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     crm_deletions: crmDeletions, crm_updates: crmUpdates, unknown_deletions: deletedNow,
   };
   state.runs.push({ at: isoUtc(now), file: fileName, imported: crm.length, rejected: rejected.length });
+  // Per work week: the same two files, split by the week a row belongs to
+  // (a selected lead by its created time, a rejected row by its event time;
+  // Sat/Sun count for the next week). Same columns as the CRM templates.
+  const evAt = new Map(), idAt = new Map();
+  for (const r of rows) {
+    const t = parseUtc(r.occurred_at_utc); if (!t) continue;
+    if (r.event_id && !evAt.has(r.event_id)) evAt.set(r.event_id, t);
+    const created = /created/.test(String(r.event_type).toLowerCase());
+    if (r.external_id && (!idAt.has(r.external_id) || created && !idAt.get(r.external_id).created)) idAt.set(r.external_id, Object.assign(new Date(t), { created }));
+  }
+  const crmWeek = crm.map(r => workWeekOf(new Date(r.created_at_utc)));
+  const rejWeek = rejected.map(r => { const t = evAt.get(r.event_id) || idAt.get(r.external_id); return t ? workWeekOf(t) : ''; });
+  const byWeek = [...new Set([...crmWeek, ...rejWeek].filter(Boolean))].sort().map(week => {
+    const c = crm.filter((_, i) => crmWeek[i] === week), j = rejected.filter((_, i) => rejWeek[i] === week);
+    return { week, crm: c.length, rejected: j.length, crmCsv: toCsv(CRM_COLUMNS, c), rejectedCsv: toCsv(REJECTED_COLUMNS, j) };
+  });
   return {
-    crm, rejected, summary, state,
+    crm, rejected, summary, state, byWeek,
     crmCsv: toCsv(CRM_COLUMNS, crm),
     rejectedCsv: toCsv(REJECTED_COLUMNS, rejected),
     report: reportText(summary, state),

@@ -575,7 +575,7 @@ export function createFlow({ canvas, tooltip, card }) {
       ctx.fillRect(x + (C - 2) * b + b * 0.4 - sz / 2 + Math.sin(t * 5 + k) * b * 0.3, wallY - 4 * b - t * b * 2.6 - sz, sz, sz);
     }
     // Labels: the same on every step. Name and role, languages, and at the
-    // end how much of the weekly quota is used. The count sits above the roof.
+    // end how much of the weekly quota is used.
     const cx = x + h.w / 2, onEarth = !(final && narrow), base = onEarth ? groundY : y + h.h + b * 0.8;
     const ink = onEarth ? c.labelInk : c.ink, soft = onEarth ? c.labelMuted : c.muted;
     ctx.textBaseline = 'middle';
@@ -593,12 +593,6 @@ export function createFlow({ canvas, tooltip, card }) {
       ctx.fillStyle = used > quota ? '#ffb4a2' : onEarth ? '#ffffff' : h.color; roundRect(cx - bw / 2, by, bw * Math.min(1, used / quota), bh, bh / 2); ctx.fill();
       ctx.textAlign = 'center'; ctx.font = `700 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = soft;
       ctx.fillText(`${used} of ${quota}${flow.week ? ' this week' : ''}${h.rep.partner ? ' · partners' : ''}`, cx, by + fs(14));
-      // Count above the roof, in the rep's colour (on a phone the bar says it).
-      if (narrow) return;
-      ctx.font = `800 ${fs(14)}px Nunito, system-ui, sans-serif`;
-      const t = String(used), pw = ctx.measureText(t).width + fs(16), ph = fs(22), py = y - b * 1.2 - ph;
-      ctx.fillStyle = h.color; roundRect(cx - pw / 2, py, pw, ph, ph / 2); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.fillText(t, cx, py + ph / 2 + 0.5);
     }
   }
 

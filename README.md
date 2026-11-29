@@ -9,7 +9,7 @@ Reads a CSV of lead events, cleans it, scores each lead, assigns it to a sales r
 node bin/intake.js data/lead_events.csv output
 ```
 
-This writes `output/crm_import.csv`, `output/rejected.csv`, `output/run_report.txt` and `output/state.json` (memory for the next run).
+This writes `output/crm_import.csv`, `output/rejected.csv`, `output/run_report.txt` and `output/state.json` (memory for the next run), plus the same two CSVs per work week in `output/weeks/week1_2026-11-16/` and so on. In the web app, pick "All weeks" or one week above the download cards.
 
 Run it again later with a new file and the same output folder: people already imported are not imported again, and deletion requests for earlier leads are listed as actions for the CRM.
 

@@ -1,8 +1,8 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=26';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=19';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=20';
 import { renderLearnings } from './learn.js?v=13';
 
 const $ = id => document.getElementById(id);
@@ -13,7 +13,7 @@ const pct = v => Math.round(v * 100) + '%';
 const n = v => Number(v).toLocaleString('en-US');
 
 let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
-let flowView, flowData, playing = 0, curWeek = null, flowTeam = null;
+let flowView, flowData, playing = 0, curWeek = null, flowTeam = null, dlWeek = 'all', weekNames = {};
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last, lastCsv })); } catch { /* storage full or blocked: keep in memory only */ } }
@@ -54,11 +54,12 @@ function bindUi() {
   $('downloads').onclick = e => {
     const b = e.target.closest('[data-dl],[data-open]'); if (!b || !last) return;
     if (b.dataset.open) return openViewer(b.dataset.open);
-    const k = b.dataset.dl;
-    if (k === 'crm') download('crm_import.csv', last.crmCsv, 'text/csv');
-    if (k === 'rej') download('rejected.csv', last.rejectedCsv, 'text/csv');
+    const k = b.dataset.dl, w = dlScope(), tag = w ? `_week${w.n}_${w.week}` : '';
+    if (k === 'crm') download(`crm_import${tag}.csv`, w ? w.crmCsv : last.crmCsv, 'text/csv');
+    if (k === 'rej') download(`rejected${tag}.csv`, w ? w.rejectedCsv : last.rejectedCsv, 'text/csv');
     if (k === 'rep') download('run_report.txt', last.report, 'text/plain');
   };
+  $('dl-weeks').onclick = e => { const b = e.target.closest('[data-dlw]'); if (!b) return; dlWeek = b.dataset.dlw; renderDownloads(); };
   $('viewer-close').onclick = () => $('viewer').close();
   $('flow-back').onclick = () => { stopPlay(); goStep(flowView.step - 1); };
   $('flow-next').onclick = () => { stopPlay(); goStep(flowView.step + 1); };
@@ -107,13 +108,16 @@ function render() {
   if (!last) { $('fileinfo').textContent = ''; renderLearnings($('learn-body'), { history, spend, model, last: null, team: parseTeam(parseCsv(teamCsv).rows) }); return; }
   const s = last.summary;
   $('fileinfo').innerHTML = `<b>${esc(s.file)}</b><br>${n(s.events)} rows in, ${n(s.imported)} leads selected · ${last.ms ?? '?'} ms`;
-  $('n-crm').textContent = `${n(last.crm.length)} selected leads, CRM template`;
-  $('n-rej').textContent = `${n(last.rejected.length)} rows, incl. not pursued`;
   $('n-rep').textContent = 'per rep, actions for the CRM';
   const team = parseTeam(parseCsv(teamCsv).rows);
   flowTeam = team;
   const all = buildFlow(lastCsv, last, team, model);
-  if (!all.weeks.includes(curWeek) && curWeek !== 'all') curWeek = all.weeks[0] || 'all';
+  weekNames = all.weekLabel;
+  if (dlWeek !== 'all' && !(last.byWeek || []).some(w => w.week === dlWeek)) dlWeek = 'all';
+  renderDownloads();
+  // The scheme always shows one week (each week has its own quota); only a
+  // file with a single week shows the whole file.
+  if (!all.weeks.includes(curWeek)) curWeek = all.weeks.length > 1 ? all.weeks[0] : 'all';
   renderWeekTabs(all);
   flowData = curWeek === 'all' ? all : buildFlow(lastCsv, last, team, model, curWeek);
   $('flow-steps').innerHTML = PHASES.map(([ph, steps]) => `<div class="phase"><small>${ph}</small><div class="chips">${steps.map(i => `<button data-s="${i}"><span>${i + 1}</span>${STEP_NAMES[i]}</button>`).join('')}</div></div>`).join('');
@@ -127,14 +131,13 @@ function render() {
 function renderWeekTabs(all) {
   const el = $('weektabs');
   el.hidden = all.weeks.length < 2;
-  el.innerHTML = [...all.weeks.map(w => { const l = all.weekLabel[w]; return `<button role="tab" data-week="${w}" aria-selected="${w === curWeek}"><b>${l.name}</b><small>${l.days}</small></button>`; }),
-    `<button role="tab" data-week="all" aria-selected="${curWeek === 'all'}"><b>All weeks</b><small>whole file</small></button>`].join('');
+  el.innerHTML = all.weeks.map(w => { const l = all.weekLabel[w]; return `<button role="tab" data-week="${w}" aria-selected="${w === curWeek}"><b>${l.name}</b><small>${l.days}</small></button>`; }).join('');
   el.onclick = e => {
     const b = e.target.closest('[data-week]'); if (!b || b.dataset.week === curWeek) return;
     stopPlay(); curWeek = b.dataset.week;
     for (const x of el.querySelectorAll('[data-week]')) x.setAttribute('aria-selected', x.dataset.week === curWeek);
     const keep = flowView.step;
-    flowData = buildFlow(lastCsv, last, flowTeam, model, curWeek === 'all' ? null : curWeek);
+    flowData = buildFlow(lastCsv, last, flowTeam, model, curWeek);
     flowView.load(flowData); goStep(keep);
   };
 }
@@ -253,13 +256,31 @@ const STEP_TEXT = [
   }),
 ];
 
+// Downloads: the whole run, or one work week (same columns, rows of that week).
+function dlScope() {
+  if (dlWeek === 'all' || !last?.byWeek) return null;
+  const i = last.byWeek.findIndex(w => w.week === dlWeek);
+  return i < 0 ? null : { ...last.byWeek[i], n: i + 1 };
+}
+function renderDownloads() {
+  const weeks = last?.byWeek || [], el = $('dl-weeks');
+  el.hidden = weeks.length < 2;
+  el.innerHTML = `<span class="muted small">Download</span>` + [['all', 'All weeks', 'whole file'], ...weeks.map((w, i) => [w.week, weekNames[w.week]?.name || `Week ${i + 1}`, weekNames[w.week]?.days || w.week])]
+    .map(([k, a, b]) => `<button role="tab" data-dlw="${k}" aria-selected="${k === dlWeek}"><b>${a}</b> <small>${b}</small></button>`).join('');
+  const w = dlScope(), crm = w ? w.crm : last.crm.length, rej = w ? w.rejected : last.rejected.length;
+  $('n-crm').textContent = `${n(crm)} selected leads${w ? ' this week' : ''}, CRM template`;
+  $('n-rej').textContent = `${n(rej)} rows${w ? ' this week' : ''}, incl. not pursued`;
+}
+
 function openViewer(kind) {
   if (!last) return;
-  const title = { crm: 'crm_import.csv', rej: 'rejected.csv', rep: 'run_report.txt' }[kind];
+  const w = dlScope(), tag = w ? ` · ${weekNames[w.week]?.name || ''} ${weekNames[w.week]?.days || w.week}` : '';
+  const title = { crm: 'crm_import.csv', rej: 'rejected.csv', rep: 'run_report.txt' }[kind] + (kind === 'rep' ? '' : tag);
   $('viewer-title').textContent = title;
   if (kind === 'rep') $('viewer-body').innerHTML = `<pre class="report">${esc(last.report)}</pre>`;
   else {
-    const cols = kind === 'crm' ? CRM_COLUMNS : REJECTED_COLUMNS, rows = kind === 'crm' ? last.crm : last.rejected;
+    const cols = kind === 'crm' ? CRM_COLUMNS : REJECTED_COLUMNS;
+    const rows = w ? parseCsv(kind === 'crm' ? w.crmCsv : w.rejectedCsv).rows : kind === 'crm' ? last.crm : last.rejected;
     $('viewer-body').innerHTML = `<p class="muted small">${rows.length} rows${rows.length > 300 ? ', showing the first 300' : ''}.</p><div class="tbl"><table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   $('viewer').showModal();

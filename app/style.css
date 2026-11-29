@@ -59,6 +59,12 @@ button:focus-visible,.drop:focus-visible,select:focus-visible,a:focus-visible{ou
 .err{color:var(--bad);font-weight:700;font-size:14px}
 .downloads{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;border-top:1px solid var(--hair);padding-top:16px}
 @media (max-width:820px){.downloads{grid-template-columns:1fr}}
+.dl-weeks{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.dl-weeks[hidden]{display:none}
+.dl-weeks button{font:inherit;font-size:13px;border:1px solid var(--hair);background:var(--card);color:var(--ink);border-radius:999px;padding:5px 12px;cursor:pointer}
+.dl-weeks button small{color:var(--muted);font-size:12px}
+.dl-weeks button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.dl-weeks button[aria-selected="true"] small{color:rgba(255,255,255,.85)}
 .dlcard{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--hair);border-radius:14px;padding:10px 12px;background:var(--soft)}
 .dlcard b{display:block;font:500 13.5px var(--mono)}
 .dlcard small{color:var(--muted);font-size:12.5px}

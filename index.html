@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=19">
+<link rel="stylesheet" href="app/style.css?v=20">
 </head>
 <body>
 <div class="wrap">
@@ -37,6 +37,7 @@
         </div>
       </div>
       <div class="downloads" id="downloads" hidden>
+        <div class="dl-weeks" id="dl-weeks" role="tablist" aria-label="Which weeks to download"></div>
         <div class="dlcard"><div><b>crm_import.csv</b><small id="n-crm"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="crm">Preview</button><button class="btn sm" data-dl="crm">Download</button></div></div>
         <div class="dlcard"><div><b>rejected.csv</b><small id="n-rej"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="rej">Preview</button><button class="btn sm" data-dl="rej">Download</button></div></div>
         <div class="dlcard"><div><b>run_report.txt</b><small id="n-rep"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="rep">Preview</button><button class="btn sm" data-dl="rep">Download</button></div></div>
@@ -94,6 +95,6 @@
   </section>
 
 </div>
-<script type="module" src="app/app.js?v=25"></script>
+<script type="module" src="app/app.js?v=26"></script>
 </body>
 </html>
