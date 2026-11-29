@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=4">
+<link rel="stylesheet" href="app/style.css?v=6">
 </head>
 <body>
 <div class="wrap">
@@ -14,10 +14,6 @@
     <div class="brand">
       <small>Planeco · Lead intake</small>
       <h1>From web form to <span>the right rep</span></h1>
-    </div>
-    <div class="tabs" role="tablist">
-      <button role="tab" id="t-run" aria-selected="true">Run intake</button>
-      <button role="tab" id="t-build" aria-selected="false">How it's built</button>
     </div>
   </header>
 
@@ -61,53 +57,31 @@
     </div>
 
     <div class="panel flow-panel" id="flow-panel" hidden>
-      <div class="flow-steps" id="flow-steps" role="tablist"></div>
-      <div class="flow-text">
-        <div>
-          <h2 id="flow-title"></h2>
-          <p class="flow-stat" id="flow-stat"></p>
+      <aside class="flow-side">
+        <ol class="flow-steps" id="flow-steps"></ol>
+        <div class="flow-rules" aria-live="polite">
+          <p class="flow-lead" id="flow-lead"></p>
+          <ul id="flow-why"></ul>
           <div id="flow-extra"></div>
-          <button class="link" id="flow-why-btn" aria-expanded="false">Why?</button>
-          <div class="flow-why" id="flow-why" hidden></div>
         </div>
         <div class="flow-nav">
           <button class="btn ghost" id="flow-back">Back</button>
           <button class="btn" id="flow-next">Next</button>
           <button class="btn ghost" id="flow-play">Play all</button>
         </div>
+      </aside>
+      <div class="flow-stage">
+        <canvas id="flow" aria-label="Every row of the file as a dot, moving through the intake step by step"></canvas>
+        <p class="hint-line">Each dot is one row of the file. Hover one to see its id and what happened to it.</p>
       </div>
-      <canvas id="flow" aria-label="Every lead as a dot, moving through the intake step by step"></canvas>
-      <p class="muted small center">Every dot is one row of the file. Hover a dot to see its id and what happened to it.</p>
     </div>
 
     <dialog id="viewer"><div class="viewer-head"><h3 id="viewer-title"></h3><button class="btn ghost" id="viewer-close">Close</button></div><div id="viewer-body"></div></dialog>
     <div class="tip" id="tip" hidden></div>
   </section>
 
-  <!-- TAB 2: the tower -->
-  <section id="v-build" hidden>
-    <div class="build">
-      <div class="panel site">
-        <div class="hud">
-          <span class="hud-floor" id="hud-floor">Floor 0/5</span>
-          <span class="hud-coins" id="hud-coins"></span>
-        </div>
-        <div class="stage" id="stage" title="Tap the sky to drop the next floor">
-          <canvas id="scene" aria-label="A crane stacks the five steps of the pipeline into a tower"></canvas>
-          <div class="overlay" id="overlay"></div>
-        </div>
-        <div class="row center">
-          <button class="btn" id="drop-btn">Drop next floor</button>
-          <button class="btn ghost" id="rebuild">Build again</button>
-        </div>
-        <p class="legend">Tap the sky or press Drop to stack the next step. Click any floor for its rules.</p>
-      </div>
-      <div class="panel detail" id="detail" aria-live="polite"></div>
-    </div>
-  </section>
-
   <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
 </div>
-<script type="module" src="app/app.js?v=4"></script>
+<script type="module" src="app/app.js?v=6"></script>
 </body>
 </html>

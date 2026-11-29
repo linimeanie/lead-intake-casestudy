@@ -5,18 +5,11 @@ import { parseCsv } from '../src/csv.js';
 
 export const STEP_NAMES = ['Arrive', 'Clean', 'Score', 'Language', 'Partner & time', 'Reps', 'Ready'];
 
-const LANG_COLORS = { de: '--svc-1', en: '--svc-2', pt: '--svc-3' };
 const BINS = [
   ['repeat', 'Repeated events'],
   ['junk', 'Junk, test, invalid'],
   ['deleted', 'Deleted on request'],
   ['known', 'Already in CRM'],
-];
-const ROUTE_GROUPS = [
-  ['partner', 'Partner lead → Caro'],
-  ['now', 'A rep is working now'],
-  ['later', 'After hours → first rep to start'],
-  ['queue', 'Nobody free → queue'],
 ];
 
 export function categoryOf(r) {
@@ -90,149 +83,141 @@ export function buildFlow(eventsCsv, result, team, model) {
 }
 
 // ---------------------------------------------------------------- renderer
+// One crowd of dots that moves from step to step. Each step only gives the
+// dots new targets; they always continue from where they are.
+
+// Playful palette, one colour per segment. Grey only for dots that drop out.
+export const PALETTE = {
+  light: { sky: '#4cc9f0', coral: '#ff6b6b', mint: '#2ec4b6', sun: '#ffbe0b', violet: '#8b5cf6', pink: '#f15bb5', lime: '#80c442', ocean: '#3a86ff',
+    out: '#b8bfcc', outText: '#8a93a6', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a' },
+  dark: { sky: '#5fd4f7', coral: '#ff8080', mint: '#3fe0cf', sun: '#ffc93c', violet: '#a78bfa', pink: '#f57ac6', lime: '#9be05c', ocean: '#5f9dff',
+    out: '#4a5270', outText: '#8f98b8', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22' },
+};
+const REP_COLORS = ['ocean', 'coral', 'mint', 'violet', 'lime', 'pink'];
+const OUT_SPOTS = { repeat: [0.06, 0.22], junk: [0.06, 0.8], deleted: [0.94, 0.22], known: [0.94, 0.8] };
+
 export function createFlow({ canvas, tooltip }) {
   const ctx = canvas.getContext('2d');
-  let W = 1000, H = 560, R = 4, flow = null, step = 0, raf = 0, last = 0, t = 0, labels = [];
-  const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888';
-  let colors = {};
-  const readColors = () => {
-    colors = { ink: css('--ink'), muted: css('--muted'), soft: css('--soft'), card: css('--card'), tomato: css('--tomato'), sun: css('--sun'), teal: css('--teal'),
-      de: css('--svc-1'), en: css('--svc-2'), pt: css('--svc-3'), neutral: css('--flow-dot'), line: css('--line') };
-  };
+  let W = 1000, H = 600, R = 4, flow = null, step = 0, raf = 0, last = 0, t = 0, labels = [], c = PALETTE.light;
+  const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   function resize() {
     const w = canvas.clientWidth || 800;
-    const narrow = w < 640;
-    const cssH = narrow ? w * 1.25 : Math.min(w * 0.56, Math.max(430, window.innerHeight * 0.62));
-    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 5.5 : Math.max(3.2, Math.min(4, H / 140));
+    const narrow = w < 560;
+    const cssH = narrow ? w * 1.2 : Math.min(w * 0.68, Math.max(460, window.innerHeight * 0.7));
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 4.2;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
     canvas.style.height = cssH + 'px';
     if (flow) layout(step, true);
   }
 
-  // Place n dots in a grid inside a box; returns positions.
-  function grid(n, x, y, w, gap = R * 2.3) {
-    const cols = Math.max(1, Math.floor(w / gap));
-    return Array.from({ length: n }, (_, k) => [x + (k % cols) * gap + gap / 2, y + Math.floor(k / cols) * gap + gap / 2]);
-  }
-  const rowsFor = (n, w, gap = R * 2.3) => Math.ceil(n / Math.max(1, Math.floor(w / gap)));
-
-  function binsLayout(dots, active) {
-    // Fallen dots collect in small piles along the bottom.
-    const present = BINS.filter(([k]) => dots.some(d => d.fate === k || (k === 'junk' && d.fate === 'junk')));
-    const bw = W / Math.max(4, present.length);
-    const gap = R * 1.9;
-    present.forEach(([k, name], j) => {
-      const ds = dots.filter(d => d.fate === k);
-      const x0 = j * bw + 30, w = bw - 60;
-      const rows = rowsFor(ds.length, w, gap);
-      const yBase = H - 22;
-      grid(ds.length, x0, yBase - rows * gap, w, gap).forEach((p, m) => { ds[m].tx = p[0]; ds[m].ty = p[1]; ds[m].ta = active ? 1 : 0.35; });
-      labels.push({ x: x0, y: H - 6, text: `${name} · ${ds.length}`, color: colors.muted, size: 13, faded: !active });
+  // Sunflower disc: organic, evenly filled cluster around (cx, cy).
+  function cluster(dots, cx, cy, spread = 1) {
+    const gap = R * 2.5 * spread;
+    dots.forEach((d, k) => {
+      const r = gap * 0.56 * Math.sqrt(k + 0.5), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.5;
+      d.tx = cx + Math.cos(a) * r * 1.12 + (hash(d.i + 9) - 0.5) * gap * 0.5;
+      d.ty = cy + Math.sin(a) * r * 0.92 + (hash(d.i + 5) - 0.5) * gap * 0.5;
+      d.ta = 1;
     });
+    return gap * 0.56 * Math.sqrt(dots.length + 0.5) * 0.92; // vertical radius
   }
-
-  function bandsLayout(groups, top, bottom, leftLabel = 230) {
-    // Groups stacked as horizontal bands, each a grid of dots.
-    const gap = R * 2.3, x0 = leftLabel, w = W - x0 - 30;
-    const need = groups.map(g => Math.max(Math.ceil(40 / gap), rowsFor(g.dots.length, w, gap)));
-    const total = need.reduce((a, b) => a + b, 0) * gap + (groups.length - 1) * 18;
-    let y = top + Math.max(0, (bottom - top - total) / 2);
-    groups.forEach((g, j) => {
-      grid(g.dots.length, x0, y, w, gap).forEach((p, m) => { g.dots[m].tx = p[0]; g.dots[m].ty = p[1]; g.dots[m].ta = 1; });
-      labels.push({ x: x0 - 16, y: y + gap * 0.8, text: g.label, align: 'right', color: colors.ink, size: 15, bold: true });
-      labels.push({ x: x0 - 16, y: y + gap * 0.8 + 18, text: `${g.dots.length} leads`, align: 'right', color: colors.muted, size: 13 });
-      y += need[j] * gap + 18;
-    });
+  function label(cx, cy, radius, title, count, color) {
+    labels.push({ x: cx, y: cy - radius - 30, text: title, color: color || c.ink, size: 15, bold: true });
+    if (count != null) labels.push({ x: cx, y: cy - radius - 12, text: `${count}`, color: c.muted, size: 14 });
   }
 
   function layout(s, instant = false) {
     if (!flow) return;
-    readColors();
+    c = PALETTE[isDark() ? 'dark' : 'light'];
     labels = [];
-    const { dots, leads, team, model } = flow;
-    const narrow = H > W * 0.9;
-    const fallen = dots.filter(d => !['lead', 'merge'].includes(d.fate));
+    const { dots, leads, team, model, stats } = flow;
+    const narrow = H > W;
+    const out = dots.filter(d => !['lead', 'merge'].includes(d.fate));
     const merges = dots.filter(d => d.fate === 'merge');
-    const stagger = d => (instant ? 0 : (d.i % 97) / 97 * 0.7);
-    for (const d of dots) { d.delay = stagger(d); d.style = 'neutral'; }
+    for (const d of dots) { d.delay = instant ? 0 : hash(d.i + 3) * 0.6; }
+    const X = f => f * W, Y = f => f * H;
 
     if (s === 0) {
-      // A chaotic cloud of everything that arrived.
-      const cx = W / 2, cy = H * 0.47, rx = W * 0.42, ry = H * 0.4;
-      for (const d of dots) {
-        const a = hash(d.i * 3 + 1) * Math.PI * 2, rr = Math.sqrt(hash(d.i * 7 + 2));
-        d.tx = cx + Math.cos(a) * rx * rr; d.ty = cy + Math.sin(a) * ry * rr; d.ta = 1; d.wander = true;
-      }
-      return;
+      // Everything arrives as one mixed, buzzing crowd.
+      cluster(dots, X(0.5), Y(0.53), 1.25);
+      for (const d of dots) d.color = ['sky', 'coral', 'mint', 'sun', 'violet', 'pink'][Math.floor(hash(d.i + 1) * 6)];
+      labels.push({ x: X(0.5), y: Y(0.07), text: `${stats.events} rows arrived`, color: c.ink, size: 17, bold: true });
+      return finish(instant);
     }
-    for (const d of dots) d.wander = false;
-    binsLayout(dots, s === 1);
-    for (const d of merges) { const h = d.hostDot; d.follow = h; d.ta = s === 1 ? 0.9 : 0; }
 
-    const top = 20, bottom = H - (narrow ? 140 : 90);
-    if (s === 1) {
-      const w = Math.min(W * 0.7, 760), x = (W - w) / 2;
-      const rows = rowsFor(leads.length, w);
-      grid(leads.length, x, (top + bottom) / 2 - rows * R * 1.15, w).forEach((p, k) => { leads[k].tx = p[0]; leads[k].ty = p[1]; leads[k].ta = 1; });
-      labels.push({ x: W / 2, y: (top + bottom) / 2 - rows * R * 1.15 - 12, text: `${leads.length} real leads`, align: 'center', color: colors.ink, size: 16, bold: true });
-    } else if (s === 2) {
-      const w = Math.min(W * 0.8, 820), x = (W - w) / 2;
-      const sorted = [...leads].sort((a, b) => a.scoreRank - b.scoreRank);
-      const rows = rowsFor(sorted.length, w);
-      // Fill column by column from left (low) to right (high).
-      const gap = R * 2.3, cols = Math.ceil(sorted.length / rows);
-      const y0 = (top + bottom) / 2 - rows * gap / 2;
-      const xs = (W - cols * gap) / 2;
-      sorted.forEach((d, k) => { d.tx = xs + Math.floor(k / rows) * gap + gap / 2; d.ty = y0 + (rows - 1 - (k % rows)) * gap + gap / 2; d.ta = 1; d.style = 'score'; });
-      const firstHi = sorted.findIndex(d => +d.lead.lead_score >= model.high_score);
-      if (firstHi >= 0) labels.push({ line: true, x: xs + Math.floor(firstHi / rows) * gap, y1: y0 - 14, y2: y0 + rows * gap + 6, color: colors.sun });
-      labels.push({ x: xs, y: y0 + rows * gap + 26, text: '← low win chance', color: colors.muted, size: 14 });
-      labels.push({ x: xs + cols * gap, y: y0 + rows * gap + 26, text: 'high win chance →', align: 'right', color: colors.muted, size: 14 });
-      if (firstHi >= 0) labels.push({ x: xs + Math.floor(firstHi / rows) * gap + 6, y: y0 - 20, text: `best ${leads.length - firstHi}: score ${model.high_score}+`, color: colors.ink, size: 14, bold: true });
-    } else if (s === 3) {
-      const names = { de: 'German', en: 'English', pt: 'Portuguese' };
-      const keys = [...new Set(leads.map(d => d.lead.language || '?'))].sort((a, b) => leads.filter(d => d.lead.language === b).length - leads.filter(d => d.lead.language === a).length);
-      bandsLayout(keys.map(k => ({ label: names[k] || 'Unknown', dots: leads.filter(d => (d.lead.language || '?') === k) })), top, bottom, narrow ? 260 : 230);
-      for (const d of leads) d.style = 'lang';
-    } else if (s === 4) {
-      bandsLayout(ROUTE_GROUPS.map(([k, label]) => ({ label, dots: leads.filter(d => d.cat === k) })).filter(g => g.dots.length), top, bottom, narrow ? 380 : 300);
-      for (const d of leads) d.style = 'lang';
-    } else if (s === 6) {
-      // Everything packs into the import file.
-      const w = Math.min(W * 0.6, 640), x = (W - w) / 2;
-      const ordered = [...leads].sort((a, b) => a.i - b.i);
-      const y0 = H * 0.3 + 60;
-      grid(ordered.length, x, y0, w).forEach((p, k) => { ordered[k].tx = p[0]; ordered[k].ty = p[1]; ordered[k].ta = 1; ordered[k].style = 'lang'; });
-      labels.push({ x: W / 2, y: H * 0.3, text: `crm_import.csv · ${leads.length} rows`, align: 'center', color: colors.ink, size: narrow ? 36 : 26, bold: true, box: true });
-    } else if (s === 5) {
-      // Columns per rep, best leads at the bottom of each column.
-      const n = team.length, colW = (W - 40) / n, gap = R * 2.3;
-      const perCol = Math.max(1, Math.floor((colW - 16) / gap));
-      const base = bottom - 10;
-      team.forEach((rep, j) => {
-        const ds = leads.filter(d => d.lead.owner_rep_id === rep.id).sort((a, b) => b.lead.lead_score - a.lead.lead_score);
-        const x0 = 20 + j * colW + (colW - perCol * gap) / 2;
-        ds.forEach((d, k) => { d.tx = x0 + (k % perCol) * gap + gap / 2; d.ty = base - Math.floor(k / perCol) * gap - gap / 2; d.ta = 1; d.style = 'lang'; });
-        const info = flow.stats.perRep[j];
-        labels.push({ x: 20 + j * colW + colW / 2, y: base + 22, text: rep.name, align: 'center', color: colors.ink, size: narrow ? 22 : 15, bold: true });
-        labels.push({ x: 20 + j * colW + colW / 2, y: base + (narrow ? 48 : 40), text: `${info.n} leads`, align: 'center', color: colors.muted, size: narrow ? 19 : 13 });
-      });
+    // Dropped dots drift to the sides and stay there, grey.
+    for (const [k, name] of BINS) {
+      const ds = out.filter(d => d.fate === k);
+      if (!ds.length) continue;
+      const [fx, fy] = OUT_SPOTS[k];
+      const cx = narrow ? X(fx < 0.5 ? 0.2 : 0.8) : X(fx), cy = narrow ? Y(fy < 0.5 ? 0.09 : 0.95) : Y(fy);
+      const rad = cluster(ds, cx, cy, 0.85);
+      for (const d of ds) { d.color = 'out'; d.ta = s === 1 ? 1 : 0.55; }
+      labels.push({ x: cx, y: cy + rad + 16, text: `${name} · ${ds.length}`, color: c.outText, size: 13, bold: s === 1 });
     }
-    if (instant) for (const d of dots) { d.x = d.tx ?? d.x; d.y = d.ty ?? d.y; d.a = d.ta ?? 1; d.delay = 0; }
+    for (const d of merges) { d.follow = d.hostDot; d.ta = s === 1 ? 1 : 0; d.color = 'sun'; }
+
+    const cx = X(0.5), cy = Y(0.55);
+    if (s === 1) {
+      const rad = cluster(leads, cx, cy, 1);
+      for (const d of leads) d.color = 'sky';
+      label(cx, cy, rad, 'Real leads', stats.leads);
+      labels.push({ x: cx, y: cy + rad + 22, text: `${stats.merge} duplicates and updates merged in (yellow)`, color: c.muted, size: 13 });
+    } else if (s === 2) {
+      // Score floors: each band sits a little higher, like floors of a building.
+      const hs = model.high_score;
+      const bands = [['Low chance', d => d < 0.1, 'violet'], ['Some chance', d => d >= 0.1 && d < 0.2, 'sky'], ['Good chance', d => d >= 0.2 && d < hs, 'mint'], [`Best · ${hs}+`, d => d >= hs, 'sun']];
+      const pos = narrow ? [[0.3, 0.8], [0.72, 0.62], [0.3, 0.42], [0.7, 0.22]] : [[0.24, 0.74], [0.42, 0.62], [0.6, 0.5], [0.77, 0.38]];
+      bands.forEach(([name, test, col], j) => {
+        const ds = leads.filter(d => test(+d.lead.lead_score));
+        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 0.95);
+        for (const d of ds) d.color = col;
+        label(X(pos[j][0]), Y(pos[j][1]), rad, name, ds.length);
+      });
+    } else if (s === 3) {
+      const names = { de: 'German', en: 'English', pt: 'Portuguese' }, cols = { de: 'ocean', en: 'coral', pt: 'mint' };
+      const keys = ['de', 'en', 'pt', ...new Set(leads.map(d => d.lead.language).filter(l => !['de', 'en', 'pt'].includes(l)))];
+      const pos = narrow ? [[0.5, 0.42], [0.3, 0.78], [0.72, 0.78], [0.5, 0.88]] : [[0.4, 0.55], [0.7, 0.42], [0.72, 0.75], [0.84, 0.6]];
+      keys.forEach((k, j) => {
+        const ds = leads.filter(d => d.lead.language === k);
+        if (!ds.length) return;
+        const p = pos[Math.min(j, pos.length - 1)];
+        const rad = cluster(ds, X(p[0]), Y(p[1]));
+        for (const d of ds) d.color = cols[k] || 'violet';
+        label(X(p[0]), Y(p[1]), rad, names[k] || 'Unknown', ds.length);
+      });
+    } else if (s === 4) {
+      const groups = [['partner', 'Partner → Caro', 'pink'], ['now', 'Rep working now', 'mint'], ['later', 'After hours → first to start', 'violet'], ['queue', 'Nobody free → queue', 'sun']];
+      const pos = narrow ? [[0.3, 0.3], [0.72, 0.42], [0.32, 0.7], [0.72, 0.8]] : [[0.27, 0.38], [0.5, 0.68], [0.73, 0.38], [0.86, 0.75]];
+      groups.forEach(([k, name, col], j) => {
+        const ds = leads.filter(d => d.cat === k);
+        if (!ds.length) return;
+        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]));
+        for (const d of ds) d.color = col;
+        label(X(pos[j][0]), Y(pos[j][1]), rad, name, ds.length);
+      });
+    } else if (s === 5) {
+      const cols = narrow ? 2 : 3;
+      team.forEach((rep, j) => {
+        const ds = leads.filter(d => d.lead.owner_rep_id === rep.id);
+        const px = narrow ? 0.3 + (j % 2) * 0.42 : 0.24 + (j % 3) * 0.26;
+        const py = narrow ? 0.28 + Math.floor(j / 2) * 0.27 : 0.38 + Math.floor(j / cols) * 0.36;
+        const rad = cluster(ds, X(px), Y(py), 0.95);
+        for (const d of ds) d.color = REP_COLORS[j % REP_COLORS.length];
+        label(X(px), Y(py), rad, rep.name, ds.length);
+      });
+    } else if (s === 6) {
+      const rad = cluster([...leads].sort((a, b) => a.i - b.i), cx, cy, 0.9);
+      labels.push({ x: cx, y: cy - rad - 34, text: 'crm_import.csv', color: c.ink, size: 20, bold: true, box: true });
+      labels.push({ x: cx, y: cy + rad + 24, text: `${stats.leads} rows, ready to upload`, color: c.muted, size: 14 });
+    }
+    finish(instant);
   }
 
-  function dotColor(d) {
-    if (['repeat', 'junk', 'deleted', 'known'].includes(d.fate) && step >= 1) return d.fate === 'known' ? colors.muted : colors.tomato;
-    if (d.fate === 'merge' && step >= 1) return colors.teal;
-    if (d.style === 'score') {
-      const s = +d.lead.lead_score;
-      if (s >= flow.model.high_score) return colors.sun;
-      return mix(colors.soft, colors.de, Math.min(1, 0.25 + s / flow.model.high_score * 0.75));
-    }
-    if (d.style === 'lang' && d.lead) return colors[d.lead.language] || colors.muted;
-    return colors.neutral;
+  function finish(instant) {
+    if (instant && flow) for (const d of flow.dots) { d.x = d.tx; d.y = d.ty; d.a = d.ta ?? 1; d.delay = 0; }
   }
 
   function frame(ms) {
@@ -242,8 +227,10 @@ export function createFlow({ canvas, tooltip }) {
         if (d.delay > 0) { d.delay -= dt; continue; }
         let tx = d.tx, ty = d.ty;
         if (d.follow && step >= 1) { tx = d.follow.x; ty = d.follow.y; }
-        if (d.wander) { tx += Math.sin(t * 1.3 + d.i) * 6; ty += Math.cos(t * 1.1 + d.i * 1.7) * 6; }
-        const k = Math.min(1, dt * 4.5);
+        // Gentle float, so the crowd feels alive.
+        const amp = step === 0 ? 5 : 1.6;
+        tx += Math.sin(t * 1.1 + d.i * 0.7) * amp; ty += Math.cos(t * 0.9 + d.i * 1.3) * amp;
+        const k = Math.min(1, dt * 3.2);
         d.x += (tx - d.x) * k; d.y += (ty - d.y) * k; d.a += ((d.ta ?? 1) - d.a) * k;
       }
     }
@@ -256,33 +243,28 @@ export function createFlow({ canvas, tooltip }) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!flow) return;
-    for (const l of labels) if (l.line) { ctx.strokeStyle = l.color; ctx.lineWidth = 3; ctx.setLineDash([6, 5]); ctx.beginPath(); ctx.moveTo(l.x, l.y1); ctx.lineTo(l.x, l.y2); ctx.stroke(); ctx.setLineDash([]); }
     for (const d of flow.dots) {
       if (d.a < 0.02) continue;
       ctx.globalAlpha = d.a;
-      ctx.fillStyle = dotColor(d);
+      ctx.fillStyle = c[d.color] || c.sky;
       ctx.beginPath(); ctx.arc(d.x, d.y, R, 0, Math.PI * 2); ctx.fill();
-      if (d.lead && step >= 3 && +d.lead.lead_score >= flow.model.high_score) { ctx.strokeStyle = colors.sun; ctx.lineWidth = 2; ctx.stroke(); }
-      if (d === hover) { ctx.strokeStyle = colors.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
+      if (d === hover) { ctx.strokeStyle = c.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
     }
     ctx.globalAlpha = 1;
     for (const l of labels) {
-      if (l.line) continue;
       ctx.font = `${l.bold ? 800 : 600} ${l.size}px Nunito, system-ui, sans-serif`;
-      ctx.textAlign = l.align || 'left'; ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       if (l.box) {
-        const w = ctx.measureText(l.text).width + 40, h = l.size + 26;
-        const x = l.align === 'center' ? l.x - w / 2 : l.x;
-        ctx.fillStyle = colors.card; ctx.strokeStyle = colors.line; ctx.lineWidth = 3;
-        ctx.fillRect(x, l.y - h / 2, w, h); ctx.strokeRect(x, l.y - h / 2, w, h);
+        const w = ctx.measureText(l.text).width + 32, h = l.size + 20;
+        ctx.fillStyle = c.card; ctx.strokeStyle = c.line; ctx.lineWidth = 3;
+        roundRect(l.x - w / 2, l.y - h / 2, w, h, 8); ctx.fill(); ctx.stroke();
       }
-      ctx.globalAlpha = l.faded ? 0.5 : 1;
       ctx.fillStyle = l.color; ctx.fillText(l.text, l.x, l.y);
-      ctx.globalAlpha = 1;
     }
   }
+  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
-  // Hover: show the id and what happened to it.
+  // Hover: the id and what happened to it.
   let hover = null;
   canvas.addEventListener('mousemove', e => {
     if (!flow) return;
@@ -305,7 +287,7 @@ export function createFlow({ canvas, tooltip }) {
     const l = d.lead;
     if (step === 1) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${esc(l.service.replace(/_/g, ' '))}`;
     if (step === 2) return `${head}<br>score ${l.lead_score} · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
-    if (step === 3) return `${head}<br>language ${esc(l.language)} · score ${l.lead_score}`;
+    if (step === 3) return `${head}<br>language ${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))}`;
     return `${head}<br>${esc(l.owner_rep_id)} at ${esc(l.assigned_at_lisbon)}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
   }
 
@@ -314,23 +296,20 @@ export function createFlow({ canvas, tooltip }) {
 
   return {
     load(f) {
+      const first = !flow;
       flow = f; step = 0; resize();
-      for (const d of flow.dots) { d.x = W / 2 + (Math.random() - 0.5) * 60; d.y = -20 - Math.random() * 200; d.a = 1; }
+      // Rows drop in from above the first time.
+      for (const d of flow.dots) { d.x = W / 2 + (hash(d.i) - 0.5) * W * 0.8; d.y = -20 - hash(d.i + 2) * 200; d.a = 1; }
       layout(0);
-      if (!raf) raf = requestAnimationFrame(frame);
+      if (first || !raf) raf = requestAnimationFrame(frame);
     },
     go(s) {
       step = s;
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) layout(s, true); else layout(s);
+      layout(s, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     },
     get step() { return step; },
   };
 }
 
-const hash = n => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
-
-function mix(a, b, f) {
-  const p = h => { h = h.replace('#', ''); if (h.length === 3) h = h.split('').map(c => c + c).join(''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); };
-  try { const x = p(a), y = p(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * f)).join(',')})`; } catch { return b; }
-}
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const hash = n => { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);

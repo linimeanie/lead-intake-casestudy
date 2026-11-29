@@ -11,7 +11,7 @@ node bin/intake.js data/lead_events.csv output
 
 This writes `output/crm_import.csv`, `output/rejected.csv`, `output/run_report.txt` and `output/state.json` (memory for the next run).
 
-Run it again later with a new file and the same output folder: people already imported are not imported again, and deletion requests for earlier leads are listed as actions for the CRM.
+
 
 | Option | Meaning |
 |---|---|
