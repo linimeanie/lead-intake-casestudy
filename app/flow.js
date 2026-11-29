@@ -103,9 +103,12 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
   // Which working week each row belongs to: the week it arrived. Reps work
   // Mon-Fri, so a row from Saturday or Sunday belongs to the next week. The
   // weekly quota is counted the same way (src/pipeline.js).
+  // A partner lead carried over (the partner manager's quota was full) belongs
+  // to the week it is worked in.
   for (const d of dots) {
     const t = parseUtc(d.lead ? d.lead.created_at_utc : d.raw.occurred_at_utc);
-    d.week = t ? workWeekOf(t) : '';
+    d.week = d.lead?.work_week || (t ? workWeekOf(t) : '');
+    d.carried = !!d.lead && /carried over/.test(d.lead.assignment_reason);
   }
   const weeks = [...new Set(dots.map(d => d.week).filter(Boolean))].sort();
   const allDots = dots;
@@ -124,7 +127,7 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     tiers: Object.fromEntries(TIERS.map(k => [k, n(scored, d => d.tier === k)])),
     keptTiers: Object.fromEntries(TIERS.map(k => [k, n(leads, d => d.tier === k)])),
     lang: Object.fromEntries(['de', 'en', 'pt'].map(k => [k, n(leads, d => d.language === k)])),
-    partner: n(leads, d => d.cat === 'partner'), queue: n(leads, d => d.cat === 'queue'),
+    partner: n(leads, d => d.cat === 'partner'), carried: n(leads, d => d.carried), queue: n(leads, d => d.cat === 'queue'),
     weeklyQuota: pool.reduce((a, t) => a + t.max, 0),
     perRep: team.map(t => ({ ...t, n: n(leads, d => d.owner === t.id), hot: n(leads, d => d.owner === t.id && d.tier === 'hot'),
       partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue'),
@@ -147,6 +150,8 @@ function weekLabel(weeks, dots) {
     let a = addDays(w, -2), b = addDays(w, 4);
     if (first && a < first) a = first < w ? first : w;
     if (last && b > last) b = last;
+    // A week after the file's last day holds only carried-over partner leads.
+    if (last && a > last) return [w, { name: `Week ${j + 1}`, days: `from ${day(w)} ${mon(w)}, carried over` }];
     return [w, { name: `Week ${j + 1}`, days: range(a, b) }];
   }));
 }

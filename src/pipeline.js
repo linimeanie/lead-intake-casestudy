@@ -5,7 +5,7 @@ import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
 import { scoreLead, tierOf } from './score.js';
 import { parseTeam, route } from './route.js';
-import { isoUtc, lisbonParts, lisbonToUtc, workWeekOf, parseUtc } from './time.js';
+import { isoUtc, lisbonParts, lisbonToUtc, workWeekOf, parseUtc, addDays } from './time.js';
 
 export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
   'country', 'language', 'service', 'project_stage', 'source', 'utm_source', 'utm_campaign', 'gclid', 'fbclid',
@@ -86,17 +86,34 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   // standard leads only while a fitting rep has quota left; low leads are not
   // pursued. Not pursued leads go to rejected.csv with the reason.
   for (const lead of imported) { const s = scoreLead(model, lead); lead.score = s.score; lead.expected = s.expected; lead.tier = tierOf(model, s.score); }
-  const workWeek = l => workWeekOf(l.created_at);
-  const weeks = [...new Set(imported.map(workWeek))].sort();
+  // Partner leads only ever go to the partner manager. With a weekly quota she
+  // takes the highest scoring ones up to her quota; the rest carry over to the
+  // next week and compete again there, by score, with that week's partner
+  // leads. (The score uses only intake facts, so it is the same next week.)
+  const pm = team.find(r => r.partner);
+  const pending = new Map();
+  const add = (wk, lead) => { if (!pending.has(wk)) pending.set(wk, []); pending.get(wk).push(lead); };
+  for (const l of imported) add(workWeekOf(l.created_at), l);
   const crm = [];
   const notPursued = [];
-  for (const wk of weeks) {
-    const batch = imported.filter(l => workWeek(l) === wk)
+  while (pending.size) {
+    const wk = [...pending.keys()].sort()[0];
+    const batch = pending.get(wk)
       .sort((a, b) => (b.source === 'partner_api') - (a.source === 'partner_api') || b.score - a.score || a.created_at - b.created_at || a.order - b.order);
+    pending.delete(wk);
+    const weekStart = lisbonToUtc(wk, 0);
     for (const lead of batch) {
       const partner = lead.source === 'partner_api';
       if (!partner && lead.tier === 'low') { notPursued.push([lead, `not pursued: low score (${lead.score.toFixed(2)})`]); continue; }
-      const r = route(lead, team, (id, when) => openCount(state, id, openDays === 'week' ? lead.created_at : (when || lead.created_at), openDays), model);
+      // A carried lead is worked from the start of the week it was carried to.
+      const carried = lead.carriedFrom ? { ...lead, created_at: weekStart } : lead;
+      if (partner && pm && openDays === 'week' && openCount(state, pm.id, carried.created_at, openDays) >= pm.max) {
+        lead.carriedFrom ||= wk;
+        add(addDays(wk, 7), lead);
+        continue;
+      }
+      const r = route(carried, team, (id, when) => openCount(state, id, openDays === 'week' ? carried.created_at : (when || carried.created_at), openDays), model);
+      if (lead.carriedFrom) r.reason += `; carried over from the week of ${shortDate(lead.carriedFrom)} (partner quota full)`;
       if (!partner && lead.tier === 'standard' && r.reason.startsWith('queue')) { notPursued.push([lead, `not pursued: medium score, no rep with room this week (${lead.score.toFixed(2)})`]); continue; }
       crm.push({
         external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),
@@ -105,7 +122,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
         project_stage: lead.project_stage, source: lead.source, utm_source: lead.utm_source, utm_campaign: lead.utm_campaign,
         gclid: lead.gclid, fbclid: lead.fbclid, owner_rep_id: r.owner, assigned_at_lisbon: r.assigned_at,
         lead_score: lead.score.toFixed(2), expected_value_eur: lead.expected, assignment_reason: r.reason,
-        merged_external_ids: lead.merged.join(';'), _order: lead.created_at.getTime() * 1000 + (lead.order || 0),
+        merged_external_ids: lead.merged.join(';'), work_week: wk, _order: lead.created_at.getTime() * 1000 + (lead.order || 0),
       });
       // ---- 5 State
       const keys = personKeys(lead);
@@ -135,6 +152,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     not_pursued: { low: notPursued.filter(([, r]) => r.includes('low score')).length, no_room: notPursued.filter(([, r]) => r.includes('no rep with room')).length },
     priority: Object.fromEntries(['hot', 'standard', 'low'].map(t => [t, crm.filter(r => r.assignment_reason.includes(`priority ${t}`)).length])),
     ask_phone: crm.filter(r => r.assignment_reason.includes('(ask for phone)')).length,
+    carried: Object.entries(crm.filter(r => r.assignment_reason.includes('carried over')).reduce((a, r) => ({ ...a, [r.work_week]: (a[r.work_week] || 0) + 1 }), {})).sort(),
     per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
     open_days: openDays,
     reasons: countReasons(rejected),
@@ -142,7 +160,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   };
   state.runs.push({ at: isoUtc(now), file: fileName, imported: crm.length, rejected: rejected.length });
   // Per work week: the same two files, split by the week a row belongs to
-  // (a selected lead by its created time, a rejected row by its event time;
+  // (a selected lead by the week it is worked, a rejected row by its event time;
   // Sat/Sun count for the next week). Same columns as the CRM templates.
   const evAt = new Map(), idAt = new Map();
   for (const r of rows) {
@@ -151,7 +169,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     const created = /created/.test(String(r.event_type).toLowerCase());
     if (r.external_id && (!idAt.has(r.external_id) || created && !idAt.get(r.external_id).created)) idAt.set(r.external_id, Object.assign(new Date(t), { created }));
   }
-  const crmWeek = crm.map(r => workWeekOf(new Date(r.created_at_utc)));
+  const crmWeek = crm.map(r => r.work_week);
   const rejWeek = rejected.map(r => { const t = evAt.get(r.event_id) || idAt.get(r.external_id); return t ? workWeekOf(t) : ''; });
   const byWeek = [...new Set([...crmWeek, ...rejWeek].filter(Boolean))].sort().map(week => {
     const c = crm.filter((_, i) => crmWeek[i] === week), j = rejected.filter((_, i) => rejWeek[i] === week);
@@ -165,6 +183,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
   };
 }
 
+const shortDate = d => `${+d.slice(8, 10)} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+d.slice(5, 7) - 1]}`;
 const slotTime = s => { const [d, hm] = s.split(' '); const [h, m] = hm.split(':').map(Number); return lisbonToUtc(d, h * 60 + m).getTime(); };
 const lastLeadTime = (leads, now) => (leads.length ? leads[leads.length - 1].created_at : now);
 
@@ -201,6 +220,7 @@ export function reportText(s, state) {
   L.push(`Expected value of imported leads: EUR ${s.expected_value.toLocaleString('en-US')}.`);
   L.push(`Selected: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} medium (only while a rep had room), ${s.priority.low} low (partner leads only). ${s.ask_phone} have no phone: ask for one first.`);
   L.push(`Not pursued: ${s.not_pursued.low} low score, ${s.not_pursued.no_room} medium score with no rep free that week (listed in rejected.csv).`);
+  if (s.carried?.length) L.push(`Partner leads carried over because the partner manager's weekly quota was full (best scores first, the rest next week): ${s.carried.map(([w, k]) => `${k} now worked in the week of ${shortDate(w)}`).join(', ')}.`);
   L.push('');
   L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (work weeks; a Sat/Sun lead counts for the next week):'
     : `Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);

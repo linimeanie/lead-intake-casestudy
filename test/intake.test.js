@@ -184,3 +184,37 @@ test('full case file: every created event is accounted for', () => {
   assert.ok(r.crm.every(c => c.owner_rep_id && c.assignment_reason));
   assert.ok(r.crm.filter(c => c.source === 'partner_api').every(c => c.owner_rep_id === 'rep_06'));
 });
+
+test('partner quota: the partner manager takes the best leads up to her quota, the rest carry over by score', () => {
+  const smallTeam = teamCsv.replace(/(rep_06,Caro,[^,]*,[^,]*,)30,/, '$12,');
+  const p = (id, o) => ev({ event_id: id, external_id: id, email: id + '@mail.example', first_name: 'P' + id, source: 'partner_api', utm_source: 'partner', ...o });
+  const rows = [
+    p('a', { project_stage: 'idea' }),                                              // lowest score
+    p('b', { project_stage: 'rejected_needs_fix', phone: '+491511234561' }),        // high
+    p('c', { project_stage: 'application_submitted', phone: '+491511234562' }),    // high
+    p('d', { occurred_at_utc: '2026-11-24T10:00:00Z', project_stage: 'planning' }), // next week
+  ];
+  const r = run({ eventsCsv: csvOf(rows), teamCsv: smallTeam, model, now: new Date('2026-11-28T12:00:00Z') });
+  const by = Object.fromEntries(r.crm.map(c => [c.external_id, c]));
+  assert.equal(r.crm.length, 4);
+  assert.ok(r.crm.every(c => c.owner_rep_id === 'rep_06'));
+  // Week of 16 Nov: quota 2, the two best are taken, 'a' carries to the week of 23 Nov.
+  assert.equal(by.b.work_week, '2026-11-16');
+  assert.equal(by.c.work_week, '2026-11-16');
+  assert.equal(by.a.work_week, '2026-11-23');
+  assert.equal(by.a.assigned_at_lisbon, '2026-11-23 09:00');
+  assert.match(by.a.assignment_reason, /carried over from the week of 16 Nov \(partner quota full\)/);
+  // The score does not change with age: only intake facts go into it.
+  assert.equal(+by.a.lead_score, +go([p('a', { project_stage: 'idea' })]).crm[0].lead_score);
+  assert.equal(by.d.work_week, '2026-11-23');
+  assert.equal(r.byWeek.map(w => w.crm).join(), '2,2');
+});
+
+test('partner quota on the case file: never more than the quota in a week, nothing lost', () => {
+  const r = run({ eventsCsv: read('data/lead_events.csv'), teamCsv, model, now: new Date('2026-11-28T12:00:00Z') });
+  const pm = team.find(t => t.partner), perWeek = {};
+  for (const c of r.crm.filter(c => c.owner_rep_id === pm.id)) perWeek[c.work_week] = (perWeek[c.work_week] || 0) + 1;
+  assert.ok(Object.values(perWeek).every(n => n <= pm.max), JSON.stringify(perWeek));
+  assert.equal(r.byWeek.reduce((a, w) => a + w.crm, 0), r.crm.length);
+  assert.equal(r.byWeek.reduce((a, w) => a + w.rejected, 0), r.rejected.length);
+});
