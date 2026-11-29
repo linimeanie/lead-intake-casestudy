@@ -310,7 +310,7 @@ export function createFlow({ canvas, tooltip, card }) {
         // All houses the same size: just tall enough for the busiest rep,
         // with people as large as that allows.
         const cw = 0.96 * W / k; h.C = 8;
-        const b = Math.min(cw * 0.72 / h.C, 26), gw = b * (h.C - 2.4), hAvail = groundY - 70 - b * 4.6;
+        const b = Math.min(cw * 0.72 / h.C, 26), gw = b * (h.C - 2.4), hAvail = groundY - 44 - b * 4.6;
         const maxN = Math.max(1, ...flow.stats.perRep.map(r => r.n));
         let ps = b * 1.5;
         while (ps > 3 && Math.floor(gw / ps) * Math.floor(hAvail / (2 * ps)) < maxN) ps *= 0.95;
@@ -319,7 +319,7 @@ export function createFlow({ canvas, tooltip, card }) {
         h.tw = b * h.C; h.th = b * (h.Rb + 3);
         h.tx = 0.02 * W + cw * j + (cw - h.tw) / 2; h.ty = groundY - h.th;
       } else if (final) {
-        const cols = 2, rowsN = Math.ceil(k / cols), top = 190;
+        const cols = 2, rowsN = Math.ceil(k / cols), top = 50;
         const cw = W / cols, ch = (H - top - 20) / rowsN;
         h.C = 9; h.Rb = 6;
         const fr = 0.5, b = Math.min(cw * 0.74 / h.C, ch * fr / (h.Rb + 3));
@@ -345,7 +345,7 @@ export function createFlow({ canvas, tooltip, card }) {
     groundY = narrow ? H - fs(66) : H - 92;
     placeHouses(final);
     const X = f => f * W, Y = f => f * H;
-    const sky = narrow ? Y(0.4) : (groundY - 40) * 0.5;
+    const sky = narrow ? Y(0.34) : (groundY - 60) * 0.48;
 
     // Skips on the ground, left: what was cleaned out, and what we chose not to pursue.
     const skipX = narrow ? [X(0.2), X(0.62)] : [X(0.07), X(0.215)];
@@ -376,7 +376,7 @@ export function createFlow({ canvas, tooltip, card }) {
       const lanes = TIERS.map((k, j) => ({ k, ds: (s === 4 ? scored : leads).filter(d => d.tier === k) }));
       if (s === 4) {
         lanes.forEach(({ k, ds }, j) => {
-          const cx = narrow ? X(0.5) : X(0.46), cy = narrow ? Y(0.1 + j * 0.15) : 70 + (j + 0.5) * (groundY - 170) / 3;
+          const cx = narrow ? X(0.5) : X(0.46), cy = narrow ? Y(0.1 + j * 0.15) : 30 + (j + 0.5) * (groundY - 130) / 3;
           const rows = narrow ? 5 : 6, gap = R * 2.3, cols = Math.ceil(ds.length / rows);
           ds.sort((a, b) => b.score - a.score || a.i - b.i).forEach((d, q) => {
             target(d, cx + (Math.floor(q / rows) - cols / 2) * gap + (hash(d.i + 7) - 0.5) * gap * 0.25, cy + ((q % rows) - (rows - 1) / 2) * gap * 1.6 + (hash(d.i + 8) - 0.5) * gap * 0.25);
