@@ -2,38 +2,32 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS, DEFAULT_OPEN_DAYS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { featuresOf } from '../src/score.js';
-import { createScene } from './scene.js?v=3';
-import { initTooltip } from './viz.js?v=3';
-import { renderResults } from './results.js?v=3';
-import { renderInsights, prepare } from './insights.js?v=3';
+import { createScene } from './scene.js?v=4';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=4';
 
 const $ = id => document.getElementById(id);
-const KEY = 'planeco-intake-v1';
+const KEY = 'planeco-intake-v2';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => (v * 100).toFixed(1) + '%';
 const eur = v => 'EUR ' + Math.round(v).toLocaleString('en-US');
+const n = v => Number(v).toLocaleString('en-US');
 
-let history, spend, model, teamCsv, defaultTeamCsv, memory = load(), last = memory.last || null, selected = null;
+let model, teamCsv, defaultTeamCsv, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
+let flowView, flowData, playing = 0;
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last })); } catch { /* storage full or blocked: keep in memory only */ } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last, lastCsv })); } catch { /* storage full or blocked: keep in memory only */ } }
 
 async function init() {
-  let histCsv, spendCsv;
-  [model, defaultTeamCsv, histCsv, spendCsv] = await Promise.all([
+  [model, defaultTeamCsv] = await Promise.all([
     fetch('model/model.json').then(r => r.json()),
     fetch('data/sales_team.csv').then(r => r.text()),
-    fetch('data/historical_leads.csv').then(r => r.text()),
-    fetch('data/ad_spend.csv').then(r => r.text()),
   ]);
-  history = prepare(parseCsv(histCsv).rows);
-  spend = parseCsv(spendCsv).rows;
-  initTooltip();
   teamCsv = defaultTeamCsv;
+  flowView = createFlow({ canvas: $('flow'), tooltip: $('tip') });
   bindUi();
-  if (!last) await runSample(); else render();
+  if (!last || !lastCsv) await runSample(); else render();
 }
 
 function bindUi() {
@@ -45,7 +39,7 @@ function bindUi() {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); e.dataTransfer.files[0] && readFile(e.dataTransfer.files[0]); };
   $('sample').onclick = runSample;
-  $('reset').onclick = () => { memory = { state: emptyState() }; last = null; selected = null; save(); render(); };
+  $('reset').onclick = () => { memory = { state: emptyState() }; last = null; lastCsv = null; save(); render(); };
   $('teamfile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
     const text = await f.text();
@@ -55,19 +49,20 @@ function bindUi() {
       teamCsv = text; $('teaminfo').textContent = `Using ${f.name} (${reps.length} reps).`;
     } catch (err) { $('teaminfo').textContent = 'Could not read that team file: ' + err.message; }
   };
-  $('subtabs').onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    for (const x of $('subtabs').children) x.setAttribute('aria-selected', x === b);
-    for (const v of ['crm', 'rej', 'rep']) $('s-' + v).hidden = v !== b.dataset.v;
-  };
-  $('viz-switch').onclick = e => {
-    const b = e.target.closest('[data-viz]'); if (!b) return;
-    for (const x of $('viz-switch').children) x.setAttribute('aria-selected', x === b);
-    $('viz-who').hidden = b.dataset.viz !== 'who'; $('viz-learn').hidden = b.dataset.viz !== 'learn';
-  };
   $('dl-crm').onclick = () => last && download('crm_import.csv', last.crmCsv, 'text/csv');
   $('dl-rej').onclick = () => last && download('rejected.csv', last.rejectedCsv, 'text/csv');
   $('dl-rep').onclick = () => last && download('run_report.txt', last.report, 'text/plain');
+  $('downloads').onclick = e => { const b = e.target.closest('[data-open]'); if (b) openViewer(b.dataset.open); };
+  $('viewer-close').onclick = () => $('viewer').close();
+  $('flow-back').onclick = () => { stopPlay(); goStep(flowView.step - 1); };
+  $('flow-next').onclick = () => { stopPlay(); goStep(flowView.step + 1); };
+  $('flow-play').onclick = () => (playing ? stopPlay() : play());
+  $('flow-steps').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { stopPlay(); goStep(+b.dataset.s); } };
+  $('flow-why-btn').onclick = () => {
+    const open = $('flow-why').hidden;
+    $('flow-why').hidden = !open; $('flow-why-btn').setAttribute('aria-expanded', open);
+    $('flow-why-btn').textContent = open ? 'Hide why' : 'Why?';
+  };
 }
 
 async function runSample() {
@@ -85,7 +80,7 @@ function process(text, name) {
     const result = run({ eventsCsv: text, teamCsv, model, state: remember ? memory.state : emptyState(), fileName: name, openDays: od === 'none' ? null : Number(od) });
     memory.state = result.state;
     last = { ...result, ms: Math.round(performance.now() - t0) };
-    selected = null;
+    lastCsv = text;
     save();
     render();
     rebuildTower();
@@ -97,76 +92,97 @@ function process(text, name) {
 function render() {
   const runs = memory.state.runs || [];
   $('memory').textContent = runs.length
-    ? `${runs.length} earlier run${runs.length > 1 ? 's' : ''}: ${known(memory.state)} leads known, ${memory.state.seen_events.length} events seen. A new file is checked against these.`
+    ? `${runs.length} earlier run${runs.length > 1 ? 's' : ''}: ${known(memory.state)} leads known, ${memory.state.seen_events.length} events seen. A new file is checked against these, so nobody is imported twice.`
     : 'Empty. The next file starts with an empty CRM.';
-  for (const b of document.querySelectorAll('.result-head, #stats, #subtabs')) b.hidden = !last;
-  ['dl-crm', 'dl-rej', 'dl-rep'].forEach(id => ($(id).disabled = !last));
-  if (!last) {
-    $('fileinfo').textContent = '';
-    $('crm').innerHTML = '<div class="empty">Upload a file or use the case file to see the result.</div>';
-    $('rej').innerHTML = ''; $('s-rep').textContent = ''; $('trace').innerHTML = '';
-    renderViz();
-    return;
-  }
+  $('downloads').hidden = !last;
+  $('flow-panel').hidden = !last;
+  if (!last) { $('fileinfo').textContent = ''; return; }
   const s = last.summary;
-  $('fileinfo').textContent = `${s.file} · ${s.events} events · ${last.ms ?? '?'} ms · run ${memory.state.runs.length}`;
-  $('stats').innerHTML = [
-    [s.imported, 'imported', 'good'], [s.rejected, 'rejected', 'bad'], [s.merged, 'merged'],
-    [s.deleted, 'deleted'], [s.queue, 'queue (rep_06)', 'warn'], [eur(s.expected_value).replace('EUR ', '€'), 'expected value'],
-  ].map(([v, l, c]) => `<div class="stat ${c || ''}"><b>${v}</b><span>${l}</span></div>`).join('');
-  $('steps').innerHTML = ['state', 'clean', 'score', 'route', 'output'].map(k =>
-    `<button class="done" data-k="${k}" title="Open in the scheme">✓ ${STEPS[k].nm}</button>`).join('');
-  $('steps').onclick = e => { const b = e.target.closest('button'); if (b) { tab('build'); show(b.dataset.k); } };
-  renderCrm(); renderRejected();
-  $('s-rep').textContent = last.report;
-  renderViz();
+  $('fileinfo').innerHTML = `<b>${esc(s.file)}</b> · ${s.events} events · ${s.imported} leads ready · ${last.ms ?? '?'} ms`;
+  flowData = buildFlow(lastCsv, last, parseTeam(parseCsv(teamCsv).rows), model);
+  $('flow-steps').innerHTML = STEP_NAMES.map((nm, i) => `<button data-s="${i}" role="tab"><span>${i + 1}</span>${nm}</button>`).join('');
+  flowView.load(flowData);
+  goStep(0);
 }
 
-const SHOW = ['external_id', 'first_name', 'last_name', 'language', 'service', 'project_stage', 'source', 'owner_rep_id', 'assigned_at_lisbon', 'lead_score', 'expected_value_eur', 'assignment_reason', 'merged_external_ids'];
-function renderCrm() {
-  if (!last.crm.length) { $('crm').innerHTML = '<div class="empty">No new leads to import from this file. See rejected.csv and the report for why.</div>'; $('trace').innerHTML = ''; return; }
-  const rows = last.crm.map((r, i) => `<tr data-i="${i}" class="${i === selected ? 'sel' : ''}">${SHOW.map(c => {
-    let v = esc(r[c]);
-    if (c === 'lead_score' && +r[c] >= model.high_score) v = `<span class="pill hi">${v}</span>`;
-    if (c === 'assignment_reason' && r[c].startsWith('queue')) v = `<span class="pill q">queue</span> ${esc(r[c].slice(7))}`;
-    return `<td>${v}</td>`;
-  }).join('')}</tr>`).join('');
-  $('crm').innerHTML = `<table><thead><tr>${SHOW.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`;
-  $('crm').querySelector('tbody').onclick = e => { const tr = e.target.closest('tr'); if (tr) { selected = +tr.dataset.i; renderCrm(); } };
-  renderTrace();
+function goStep(i) {
+  if (!flowData) return;
+  i = Math.max(0, Math.min(STEP_NAMES.length - 1, i));
+  flowView.go(i);
+  for (const b of $('flow-steps').children) { b.setAttribute('aria-selected', +b.dataset.s === i); b.classList.toggle('done', +b.dataset.s < i); }
+  const t = STEP_TEXT[i](flowData.stats, last.summary);
+  $('flow-title').textContent = `${i + 1}. ${STEP_NAMES[i]}`;
+  $('flow-stat').innerHTML = t.stat;
+  $('flow-extra').innerHTML = t.extra || '';
+  $('flow-why').innerHTML = `<ul>${t.why.map(w => `<li>${w}</li>`).join('')}</ul>`;
+  $('flow-back').disabled = i === 0;
+  $('flow-next').disabled = i === STEP_NAMES.length - 1;
 }
 
-function renderTrace() {
-  if (selected == null) { $('trace').innerHTML = ''; return; }
-  const r = last.crm[selected];
-  const f = featuresOf({ utm_source: r.utm_source, source: r.source, project_stage: r.project_stage, phone: r.phone, service: r.service, language: r.language });
-  const base = 1 / (1 + Math.exp(-model.intercept));
-  const parts = Object.entries(f).map(([k, v]) => {
-    const odds = model.odds[`${k}=${v}`];
-    return `<dt>${k.replace('_', ' ')}</dt><dd>${esc(v)} ${odds ? `× ${odds.toFixed(2)} odds` : '(baseline)'}</dd>`;
-  }).join('');
-  const team = parseTeam(parseCsv(teamCsv).rows);
-  const fit = team.map(t => {
-    const ok = t.languages.includes(r.language) && t.services.includes(r.service);
-    return `<dt>${t.id} ${esc(t.name)}</dt><dd>${t.partner ? 'partner manager / queue' : ok ? 'speaks ' + r.language + ', covers ' + r.service : 'no match'}</dd>`;
-  }).join('');
-  $('trace').innerHTML = `<div class="trace"><h4>${esc(r.first_name)} ${esc(r.last_name)} · ${esc(r.external_id)}</h4>
-    <div class="cols">
-      <div><b>Score ${r.lead_score}</b> <span class="muted small">(a baseline lead wins ${pct(base)})</span><dl class="kv">${parts}</dl>
-        <p class="small muted" style="margin-top:8px">Expected value = ${r.lead_score} × ${eur(model.value_by_service[r.service] ?? model.value_overall)} (average won ${esc(r.service)} contract) = ${eur(r.expected_value_eur)}.</p></div>
-      <div><b>Routed to ${esc(r.owner_rep_id)}</b> <span class="muted small">at ${esc(r.assigned_at_lisbon)} Lisbon</span><p class="small" style="margin:4px 0 8px">${esc(r.assignment_reason)}</p><dl class="kv">${fit}</dl></div>
-    </div></div>`;
+function play() {
+  $('flow-play').textContent = 'Pause';
+  if (flowView.step === STEP_NAMES.length - 1) goStep(0);
+  playing = setInterval(() => {
+    if (flowView.step >= STEP_NAMES.length - 1) return stopPlay();
+    goStep(flowView.step + 1);
+  }, 3200);
 }
+function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textContent = 'Play all'; }
 
-function renderRejected() {
-  if (!last.rejected.length) { $('rej').innerHTML = '<div class="empty">Nothing rejected.</div>'; return; }
-  $('rej').innerHTML = `<table><thead><tr>${REJECTED_COLUMNS.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${last.rejected.map(r =>
-    `<tr>${REJECTED_COLUMNS.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-}
+const STEP_TEXT = [
+  s => ({
+    stat: `<b>${n(s.events)}</b> rows arrive: ${n(s.created)} new leads, ${n(s.updates)} updates and ${n(s.deletions)} deletion requests. Some are messy, repeated or fake.`,
+    why: ['Every row of the uploaded CSV is one dot.', 'Rows come from web forms, chat and the partner API, in delivery order.'],
+  }),
+  s => ({
+    stat: `<b>${n(s.repeat + s.junk + s.deleted + s.known)}</b> fall off and <b>${n(s.merge)}</b> join a lead they belong to. <b>${n(s.leads)}</b> real leads remain.`,
+    extra: chips([[s.repeat, 'repeated events'], [s.junk, 'junk, test or invalid'], [s.deleted, 'deleted on request'], [s.known, 'already in the CRM'], [s.merge, 'duplicates and updates merged']]),
+    why: ['Same event twice: processed once.', 'Same person twice (same email or phone, even typed differently): merged into the first lead.',
+      'No name, or no way to contact them, or a test lead ("Test Test", test@…): rejected with the reason.',
+      'Deletion request: the lead is removed (GDPR). Updates fill in the fields they carry.'],
+  }),
+  s => ({
+    stat: `Each lead gets a win chance learned from 3,200 past leads. The <b>${n(s.hi)}</b> gold ones score ${model.high_score}+ and are the best to call first. Together the leads are worth <b>€${n(s.value)}</b> expected.`,
+    why: [`Biggest drivers: rejected application ${pct(model.win_rates.project_stage.rejected_needs_fix.rate)} won vs just an idea ${pct(model.win_rates.project_stage.idea.rate)}; partner ${pct(model.win_rates.channel.partner.rate)} vs Meta ${pct(model.win_rates.channel.meta.rate)}; phone given ${pct(model.win_rates.phone_given.yes.rate)} vs none ${pct(model.win_rates.phone_given.no.rate)}.`,
+      `No effect: weekend (${pct(model.win_rates.weekend.yes.rate)} vs ${pct(model.win_rates.weekend.no.rate)}).`,
+      `Expected value = win chance × average won contract for the service.`, `Checked on the newest 30% of past leads: AUC ${model.check.test_auc}.`],
+  }),
+  s => ({
+    stat: `Rule 1: a rep must speak the lead's language. <b>${n(s.de)}</b> German, <b>${n(s.en)}</b> English, <b>${n(s.pt)}</b> Portuguese${s.other ? `, ${n(s.other)} unknown` : ''}.`,
+    why: [['de', 'German'], ['en', 'English'], ['pt', 'Portuguese']].map(([k, nm]) => { const who = flowData.team.filter(t => t.languages.includes(k)).map(t => t.name); return `${nm}: ${who.length === flowData.team.length ? 'every rep' : who.length === 1 ? 'only ' + who[0] : who.join(', ')}.`; })
+      .concat(['The rep must also cover the service (permit, change of use, structural, fire safety).']),
+  }),
+  s => ({
+    stat: `<b>${n(s.partner)}</b> partner leads go straight to Caro. <b>${n(s.now)}</b> reach a rep who is working now, <b>${n(s.later)}</b> came after hours and wait for the first rep to start, and <b>${n(s.queue)}</b> find nobody free.`,
+    why: ['Rule 2: partner_api leads always go to the partner manager.', 'Rule 4: times are in Lisbon. Outside working hours (or at the weekend) the lead goes to the eligible rep who starts first.',
+      'Rule 3: reps who are absent or at capacity are skipped.', 'Rule 5: nobody eligible → the sales lead (rep_06) gets it with reason "queue".'],
+  }),
+  (s, sum) => ({
+    stat: `Every lead now has an owner. Gold leads went to the most senior rep available; the rest to whoever has the lowest workload.`,
+    extra: `<div class="rep-chips">${s.perRep.map(r => `<span><b>${esc(r.name)}</b> ${r.n} leads${r.id === 'rep_06' && s.queue ? ` (${s.queue} queue)` : ''}</span>`).join('')}</div>`,
+    why: [`Capacity: a lead counts as open for ${sum.open_days == null ? 'ever' : sum.open_days + ' days'}. When a rep is full, the next eligible rep gets the lead.`,
+      'Caro is kept for partner leads and the queue, so she is not in the normal pool.', 'The reason for every assignment is written into assignment_reason.'],
+  }),
+  s => ({
+    stat: `<b>${n(s.leads)}</b> rows in crm_import.csv, in exactly the CRM template format. Ready to upload.`,
+    extra: `<div class="row"><button class="btn" onclick="document.getElementById('dl-crm').click()">Download crm_import.csv</button></div>`,
+    why: ['rejected.csv lists every row that was not imported, with the reason.', 'run_report.txt has the counts per rep and the actions for the CRM (leads to delete from earlier runs).',
+      'Run the next file and the app remembers who is already in the CRM.'],
+  }),
+];
 
-function renderViz() {
-  renderResults($('viz-who'), { last, team: parseTeam(parseCsv(teamCsv).rows), model });
-  renderInsights($('viz-learn'), { rows: history, model, spend });
+function chips(items) { return `<div class="fate-chips">${items.filter(([v]) => v).map(([v, l]) => `<span><b>${n(v)}</b> ${l}</span>`).join('')}</div>`; }
+
+function openViewer(kind) {
+  if (!last) return;
+  const title = { crm: 'crm_import.csv', rej: 'rejected.csv', rep: 'run_report.txt' }[kind];
+  $('viewer-title').textContent = title;
+  if (kind === 'rep') $('viewer-body').innerHTML = `<pre class="report">${esc(last.report)}</pre>`;
+  else {
+    const cols = kind === 'crm' ? CRM_COLUMNS : REJECTED_COLUMNS, rows = kind === 'crm' ? last.crm : last.rejected;
+    $('viewer-body').innerHTML = `<p class="muted small">${rows.length} rows${rows.length > 300 ? ', showing the first 300' : ''}.</p><div class="tbl"><table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 300).map(r => `<tr>${cols.map(c => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
+  $('viewer').showModal();
 }
 
 function download(name, text, type) {
