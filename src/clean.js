@@ -37,6 +37,22 @@ export const normService = v => lookup(v, SERVICES, SERVICE_ALIASES);
 export const normLanguage = v => lookup(v, LANGUAGES, LANGUAGE_ALIASES);
 export const normStage = v => lookup(v, STAGES, STAGE_ALIASES);
 
+// Fallback when the form has no usable language: read it from the message.
+// Simple word lists are enough here and never block a lead; with no clue at
+// all we assume German for German leads (every rep speaks it).
+const LANG_HINTS = {
+  pt: /\b(preciso|para|obra|licença|licenca|olá|ola|não|nao|obrigad[oa]|casa|projeto)\b|[çãõ]/i,
+  de: /\b(und|bitte|wir|für|fuer|brauche|nötig|noetig|ist|was|kostet|das|der|die|haus|umbau)\b|[äöüß]/i,
+  en: /\b(need|the|please|we|my|for|and|house|help|renovation|permit)\b/i,
+};
+export function detectLanguage(message, country) {
+  const m = String(message || '');
+  const hits = Object.entries(LANG_HINTS).filter(([, re]) => re.test(m)).map(([k]) => k);
+  if (hits.length === 1) return { language: hits[0], source: 'message' };
+  if (String(country || '').toUpperCase() === 'DE' || !country) return { language: 'de', source: 'assumed' };
+  return { language: '', source: 'unknown' };
+}
+
 export function normEmail(v) {
   const s = String(v ?? '').trim().toLowerCase();
   if (!s) return '';
@@ -161,12 +177,18 @@ export function validate(raw) {
 
   const lang = normLanguage(raw.language), svc = normService(raw.service), stage = normStage(raw.project_stage);
   lead.language = lang || '';
+  lead.language_source = lang ? 'form' : '';
   lead.service = svc || '';
   lead.project_stage = stage || '';
   if (svc === null && String(raw.service).trim().toLowerCase() !== 'unknown') lead.notes = [...(lead.notes || []), `service "${raw.service}" not recognised`];
   if (lang === null) lead.notes = [...(lead.notes || []), `language "${raw.language}" not recognised`];
 
   for (const f of ['message', 'utm_source', 'utm_campaign', 'gclid', 'fbclid']) lead[f] = String(raw[f] ?? '').trim();
+  if (!lead.language) {
+    const d = detectLanguage(lead.message, lead.country);
+    lead.language = d.language; lead.language_source = d.source;
+    if (d.language) lead.notes = [...(lead.notes || []), `language ${d.language} (${d.source})`];
+  }
   lead.utm_source = lead.utm_source.toLowerCase();
   lead.utm_campaign = lead.utm_campaign.toLowerCase();
 

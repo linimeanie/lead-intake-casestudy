@@ -46,6 +46,30 @@
   "value_overall": 3719,
   "base_rate": 0.18625,
   "high_score": 0.28,
+  "low_score": 0.1,
+  "tiers": [
+    {
+      "name": "hot",
+      "from": 0.28,
+      "share": 0.203,
+      "n": 649,
+      "win_rate": 0.393
+    },
+    {
+      "name": "standard",
+      "from": 0.1,
+      "share": 0.489,
+      "n": 1565,
+      "win_rate": 0.182
+    },
+    {
+      "name": "low",
+      "from": 0,
+      "share": 0.308,
+      "n": 986,
+      "win_rate": 0.057
+    }
+  ],
   "check": {
     "trained_on": 3200,
     "test_auc": 0.751,

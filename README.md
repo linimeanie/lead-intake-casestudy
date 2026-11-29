@@ -2,7 +2,7 @@
 
 Reads a CSV of lead events, cleans it, scores each lead, assigns it to a sales rep and writes a file the CRM can import as it is.
 
-- **Live app:** https://linimeanie.github.io/lead-intake-casestudy/ (upload a CSV, see and download the result; second tab explains every step)
+- **Live app:** https://linimeanie.github.io/lead-intake-casestudy/ (Intake: upload a CSV, follow each lead to its rep's house, download the result. Learnings & score: what 3,200 past leads teach and how that becomes the score)
 - **Command line:** one command, no dependencies beyond Node.js 18+
 
 ```bash
@@ -23,7 +23,7 @@ Run it again later with a new file and the same output folder: people already im
 Other commands:
 
 ```bash
-npm test          # 15 tests for the core logic (node --test, no installs)
+npm test          # 17 tests for the core logic (node --test, no installs)
 npm run train     # re-learn the score from data/historical_leads.csv -> model/model.json
 npm run serve     # open the web app locally on http://localhost:8000
 ```
@@ -48,7 +48,8 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 - Normalising: emails trimmed and lower-cased; phones to `+49…` (`0151…`, `0049…`, `+49 151 …` are the same); names in title case if typed in caps; languages and services mapped to codes (`Deutsch` → `de`, `Statik` → `structural`). CSVs with `;` and a BOM are read too.
 - Rejected (with every reason, written to `rejected.csv`): missing first or last name; no valid email and no valid phone; test leads (names like Test/asdf, emails like `test@…` or `@test.de`, messages like "test bitte ignorieren").
 - An invalid email is dropped, not fatal, if the phone works: the rep can still call.
-- Unknown service or language does not throw a real lead away; it is routed to the queue.
+- Unknown service does not throw a real lead away; it is routed to the queue.
+- Missing or unknown language: read from the message text (simple word lists); with no clue, German is assumed for German leads, because every rep speaks it. Nobody checks languages by hand, and no lead waits on it.
 - Same person: same normalised email or phone. The earliest lead stays, the others go into `merged_external_ids`, and empty fields are filled from them.
 
 ### 2 Score (`src/score.js`)
@@ -56,14 +57,19 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 - Check: trained on the oldest 70%, tested on the newest 30%: AUC 0.75.
 - `lead_score` = estimated win probability. `expected_value_eur` = score × average won contract for that service (building permit 5,469, change of use 3,794, structural 2,691, fire safety 2,452).
 - Not used: `minutes_to_first_contact` (only known after routing), weekend (no effect: 18.6% vs 18.5%), ad spend (cost, not lead quality).
-- High score = 0.28 or more, the top 20% of past leads.
+- Priority from the score, each with a consequence in routing:
+  - **hot** = 0.28 or more, the top 20% of past leads (won 39%): most senior rep who can start first.
+  - **standard** = 0.10 to 0.28 (won 18%): lowest workload.
+  - **low** = under 0.10, the bottom 30% (won 6%): not a senior rep when someone else can take it. Not dropped: a low lead is still worth about EUR 212 in expected value.
+  - No phone: the reason says "ask for phone" (missing phone cuts the odds to ×0.38).
+- The priority is written into `assignment_reason` (the CRM template has no extra column for it).
 
 ### 3 Route (`src/route.js`)
 1. `partner_api` leads always go to the partner manager (rep_06).
 2. The rep must speak the language and cover the service.
 3. Below max open leads and not absent.
 4. Times are in Lisbon. If an eligible rep is working now, they get it; otherwise the rep who starts first (Mon–Fri). `assigned_at_lisbon` is when that rep can start.
-5. Among the reps who can start first: high score → most senior; then lowest workload (open ÷ capacity).
+5. Among the reps who can start first: hot → most senior; low → not a senior if someone else can; then lowest workload (open ÷ capacity).
 
 Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
 
@@ -77,7 +83,7 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 34 to the queue.
+648 events → 538 leads imported, 61 rejected (40 repeated events, 14 missing last name, 10 invalid email, 4 no contact, 4 test leads, 3 deleted on request), 29 merged into the same person, 35 to the queue. Priority: 133 hot, 259 standard, 146 low; 169 leads without a phone.
 
 ## Before production
 - Read events from the source and write to the CRM API instead of files; mark events as seen only after the CRM accepted them, so a crash means a retry, not a lost lead.

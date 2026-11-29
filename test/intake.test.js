@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCsv, toCsv } from '../src/csv.js';
-import { normPhone, normEmail, normService, normLanguage, validate, testReason, mergeSamePerson, foldEvents } from '../src/clean.js';
+import { normPhone, normEmail, normService, normLanguage, validate, testReason, mergeSamePerson, foldEvents, detectLanguage } from '../src/clean.js';
 import { parseTeam, nextSlot, route } from '../src/route.js';
 import { fit, predict, auc } from '../src/score.js';
 import { run, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
@@ -109,6 +109,19 @@ test('route: high score goes to the senior rep', () => {
   const r = route({ source: 'web_form', language: 'de', service: 'building_permit', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.9 }, team, () => 0, model);
   assert.ok(['rep_01', 'rep_02'].includes(r.owner));
   assert.match(r.reason, /high score/);
+});
+
+test('route: low score stays away from senior reps; priority travels in the reason', () => {
+  const r = route({ source: 'web_form', language: 'de', service: 'building_permit', created_at: parseUtc('2026-11-17T10:00:00Z'), score: 0.03 }, team, () => 0, model);
+  assert.ok(['rep_04', 'rep_05'].includes(r.owner));
+  assert.match(r.reason, /low score -> not a senior rep; priority low \(ask for phone\)/);
+});
+
+test('clean: missing language is read from the message, else assumed German', () => {
+  assert.deepEqual(detectLanguage('Preciso de licença para obra.', 'DE'), { language: 'pt', source: 'message' });
+  assert.deepEqual(detectLanguage('', 'DE'), { language: 'de', source: 'assumed' });
+  const out = go([ev({ language: '', message: 'Need a structural engineer for a renovation in Hamburg.' })]);
+  assert.equal(out.crm[0].language, 'en');
 });
 
 test('score: model learns the obvious signal and ranks better than chance', () => {

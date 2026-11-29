@@ -6,7 +6,7 @@
 <title>Planeco Lead Intake</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Nunito:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="app/style.css?v=7">
+<link rel="stylesheet" href="app/style.css?v=8">
 </head>
 <body>
 <div class="wrap">
@@ -15,6 +15,10 @@
       <small>Planeco · Lead intake</small>
       <h1>From web form to <span>the right rep</span></h1>
     </div>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="run" aria-selected="true">Intake</button>
+      <button role="tab" data-tab="learn" aria-selected="false">Learnings &amp; score</button>
+    </nav>
   </header>
 
   <!-- TAB 1: run -->
@@ -33,10 +37,9 @@
         </div>
       </div>
       <div class="downloads" id="downloads" hidden>
-        <span class="dl-title">Download</span>
-        <span class="dl"><button class="btn" id="dl-crm">crm_import.csv</button><button class="link" data-open="crm">open</button></span>
-        <span class="dl"><button class="btn ghost" id="dl-rej">rejected.csv</button><button class="link" data-open="rej">open</button></span>
-        <span class="dl"><button class="btn ghost" id="dl-rep">run_report.txt</button><button class="link" data-open="rep">open</button></span>
+        <div class="dlcard"><div><b>crm_import.csv</b><small id="n-crm"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="crm">Preview</button><button class="btn sm" data-dl="crm">Download</button></div></div>
+        <div class="dlcard"><div><b>rejected.csv</b><small id="n-rej"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="rej">Preview</button><button class="btn sm" data-dl="rej">Download</button></div></div>
+        <div class="dlcard"><div><b>run_report.txt</b><small id="n-rep"></small></div><div class="dl-actions"><button class="btn sm ghost" data-open="rep">Preview</button><button class="btn sm" data-dl="rep">Download</button></div></div>
       </div>
       <details class="settings">
         <summary>Memory and settings</summary>
@@ -61,7 +64,7 @@
         <ol class="flow-steps" id="flow-steps"></ol>
         <div class="flow-rules" aria-live="polite">
           <p class="flow-lead" id="flow-lead"></p>
-          <ul id="flow-why"></ul>
+          <dl id="flow-why"></dl>
           <div id="flow-extra"></div>
         </div>
         <div class="flow-nav">
@@ -72,7 +75,7 @@
       </aside>
       <div class="flow-stage">
         <canvas id="flow" aria-label="Every row of the file as a dot, moving through the intake step by step"></canvas>
-        <p class="hint-line">Each dot is one row of the file. Hover one to see its id and what happened to it.</p>
+        <p class="hint-line">Each dot is one row of the file; each house is a sales rep. Hover a dot to see what happened to it.</p>
       </div>
     </div>
 
@@ -80,8 +83,13 @@
     <div class="tip" id="tip" hidden></div>
   </section>
 
+  <!-- TAB 2: learnings -->
+  <section id="v-learn" hidden>
+    <div id="learn-body" class="learn"></div>
+  </section>
+
   <footer class="muted small">Same code as the command line tool: <code>node bin/intake.js lead_events.csv output</code></footer>
 </div>
-<script type="module" src="app/app.js?v=7"></script>
+<script type="module" src="app/app.js?v=8"></script>
 </body>
 </html>

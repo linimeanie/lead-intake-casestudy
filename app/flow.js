@@ -1,30 +1,32 @@
-// The intake as an animated flow. Every input event is a dot. Step by step the
-// dots fall off (repeats, junk, deletions), merge into their lead, get a score,
-// split by language, by partner/time, and finally land with a rep.
+// The intake as one journey. Every input row is a dot. The sales team lives in
+// a row of houses on the right. Step by step the dots are cleaned, enriched,
+// scored and matched, moving closer to the houses, until each lead is inside
+// the house of the rep who gets it.
 import { parseCsv } from '../src/csv.js';
+import { normLanguage, detectLanguage } from '../src/clean.js';
+import { tierOf } from '../src/score.js';
 
-export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Score', 'Partner', 'Language', 'Reps', 'Ready'];
+export const STEP_NAMES = ['Arrive', 'Repeats', 'Invalid', 'Merge', 'Language', 'Score', 'Match', 'Assign'];
 
-// Every pile a dot can drop into, the step it leaves at, and where it lands
-// (fractions of the stage). Piles that share a spot are drawn as one heap.
+// Grey heaps along the bottom: what drops out, at which step, and where.
 const BINS = [
-  ['repeat', 'Repeated event', 1, [0.1, 0.22]],
-  ['noname', 'Missing name', 2, [0.1, 0.52]],
-  ['test', 'Test lead', 2, [0.1, 0.8]],
-  ['nocontact', 'No way to contact', 2, [0.1, 0.8]],
-  ['junk', 'Other invalid', 2, [0.1, 0.8]],
-  ['merge', 'Joined its lead', 3, [0.9, 0.22]],
-  ['deleted', 'Deleted on request', 3, [0.9, 0.52]],
-  ['known', 'Already in CRM', 3, [0.9, 0.8]],
+  ['repeat', 'Repeated', 1, 0.07],
+  ['noname', 'Missing name', 2, 0.18],
+  ['test', 'Test lead', 2, 0.28],
+  ['nocontact', 'No contact', 2, 0.28],
+  ['junk', 'Other invalid', 2, 0.28],
+  ['merge', 'Joined its lead', 3, 0.4],
+  ['deleted', 'Deleted', 3, 0.51],
+  ['known', 'Already in CRM', 3, 0.51],
 ];
+const binOf = d => BINS.find(b => b[0] === d.fate);
 const junkKind = why => why.startsWith('test') ? 'test' : /missing (first|last)_name/.test(why) ? 'noname' : /no email or phone|invalid/.test(why) ? 'nocontact' : 'junk';
 
 export function categoryOf(r) {
   const a = r.assignment_reason;
   if (a.startsWith('partner_api')) return 'partner';
   if (a.startsWith('queue')) return 'queue';
-  if (a.includes('working now')) return 'now';
-  return 'later';
+  return 'team';
 }
 
 // Work out what happened to every input row, using the pipeline's own result.
@@ -44,7 +46,7 @@ export function buildFlow(eventsCsv, result, team, model) {
     const id = String(r.event_id || '').trim() || 'row' + i;
     const ext = String(r.external_id || '').trim();
     const type = String(r.event_type || '').trim().toLowerCase();
-    const d = { i, id, ext, type, fate: 'junk', reason: '' };
+    const d = { i, id, ext, type, fate: 'junk', reason: '', raw: r };
     if (seen.has(id) || earlierRepeat.has(id)) { d.fate = 'repeat'; d.reason = 'repeated event'; return d; }
     seen.add(id);
     const hostOf = e => (crmById.has(e) ? e : mergedInto.get(e));
@@ -57,7 +59,7 @@ export function buildFlow(eventsCsv, result, team, model) {
       return d;
     }
     if (type === 'lead.created') {
-      if (crmById.has(ext)) { d.fate = 'lead'; d.lead = crmById.get(ext); d.cat = categoryOf(d.lead); return d; }
+      if (crmById.has(ext)) { d.fate = 'lead'; d.lead = crmById.get(ext); return d; }
       if (mergedInto.has(ext)) { d.fate = 'merge'; d.host = mergedInto.get(ext); d.reason = 'same person, merged'; return d; }
       const why = rejByExt.get(ext) || 'rejected';
       d.reason = why;
@@ -67,198 +69,272 @@ export function buildFlow(eventsCsv, result, team, model) {
     d.reason = 'unknown event type';
     return d;
   });
+
+  const pool = team.filter(t => !t.partner);
+  const manager = team.find(t => t.partner) || team[team.length - 1];
   const leads = dots.filter(d => d.fate === 'lead');
-  const byId = new Map(leads.map(d => [d.ext, d]));
-  for (const d of dots) if (d.host) d.hostDot = byId.get(d.host);
-  // Score order for the score step.
-  [...leads].sort((a, b) => a.lead.lead_score - b.lead.lead_score || a.i - b.i).forEach((d, k) => { d.scoreRank = k; });
-  const count = f => dots.filter(d => d.fate === f).length;
+  for (const d of leads) {
+    const l = d.lead;
+    d.cat = categoryOf(l);
+    d.tier = tierOf(model, +l.lead_score);
+    d.owner = l.owner_rep_id;
+    const given = normLanguage(d.raw.language);
+    d.langSource = given ? 'form' : detectLanguage(d.raw.message, l.country).source;
+    // Which reps could take this lead (language and service), before capacity and time.
+    d.eligible = d.cat === 'partner' ? [manager.id] : pool.filter(t => t.languages.includes(l.language) && t.services.includes(l.service)).map(t => t.id);
+    if (!d.eligible.length) d.eligible = [manager.id];
+  }
+  const n = f => leads.filter(f).length;
   const s = result.summary;
-  const hi = leads.filter(d => +d.lead.lead_score >= model.high_score).length;
-  const lang = l => leads.filter(d => d.lead.language === l).length;
-  const cat = c => leads.filter(d => d.cat === c).length;
-  const perRep = team.map(t => ({ ...t, n: leads.filter(d => d.lead.owner_rep_id === t.id).length, peak: s.per_rep.find(p => p.id === t.id) }));
   const stats = {
-    events: rows.length, created: rows.filter(r => r.event_type === 'lead.created').length,
-    updates: rows.filter(r => r.event_type === 'lead.updated').length, deletions: rows.filter(r => r.event_type === 'lead.deletion_requested').length,
-    repeat: count('repeat'), junk: count('junk'), deleted: count('deleted'), known: count('known'), merge: count('merge'),
-    leads: leads.length, hi, avg: leads.length ? leads.reduce((a, d) => a + +d.lead.lead_score, 0) / leads.length : 0,
-    value: s.expected_value, de: lang('de'), en: lang('en'), pt: lang('pt'), other: leads.length - lang('de') - lang('en') - lang('pt'),
-    partner: cat('partner'), now: cat('now'), later: cat('later'), queue: cat('queue'), perRep,
+    events: rows.length, leads: leads.length,
+    dropped: dots.length - leads.length,
+    bins: Object.fromEntries(BINS.map(([k]) => [k, dots.filter(d => d.fate === k).length])),
+    lang: Object.fromEntries(['de', 'en', 'pt'].map(k => [k, n(d => d.lead.language === k)])),
+    langSource: Object.fromEntries(['form', 'message', 'assumed'].map(k => [k, n(d => d.langSource === k)])),
+    tiers: Object.fromEntries(['hot', 'standard', 'low'].map(k => [k, n(d => d.tier === k)])),
+    askPhone: n(d => !d.lead.phone),
+    partner: n(d => d.cat === 'partner'), queue: n(d => d.cat === 'queue'),
+    single: n(d => d.cat === 'team' && d.eligible.length === 1),
+    perRep: team.map(t => ({ ...t, n: n(d => d.owner === t.id), hot: n(d => d.owner === t.id && d.tier === 'hot'), low: n(d => d.owner === t.id && d.tier === 'low'),
+      partner: n(d => d.owner === t.id && d.cat === 'partner'), queue: n(d => d.owner === t.id && d.cat === 'queue') })),
+    openDays: s.open_days,
   };
   return { dots, leads, stats, team, model };
 }
 
 // ---------------------------------------------------------------- renderer
-// One crowd of dots that moves from step to step. Each step only gives the
-// dots new targets; they always continue from where they are.
 
-// Playful palette, one colour per segment. Grey only for dots that drop out.
+// Colour = meaning. Grey: not yet known or dropped. After scoring, a dot's
+// colour is its priority. Each rep's house has its own colour.
 export const PALETTE = {
-  light: { sky: '#4cc9f0', coral: '#ff6b6b', mint: '#2ec4b6', sun: '#ffbe0b', violet: '#8b5cf6', pink: '#f15bb5', lime: '#80c442', ocean: '#3a86ff', raw: '#8a93a6',
-    out: '#c9ced9', outText: '#8a93a6', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a' },
-  dark: { sky: '#5fd4f7', coral: '#ff8080', mint: '#3fe0cf', sun: '#ffc93c', violet: '#a78bfa', pink: '#f57ac6', lime: '#9be05c', ocean: '#5f9dff', raw: '#8f98b8',
-    out: '#3e4664', outText: '#8f98b8', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22' },
+  light: { raw: '#8a93a6', out: '#c9ced9', outText: '#7a8398', lead: '#4cc9f0', de: '#3a86ff', en: '#ff6b6b', pt: '#2ec4b6',
+    hot: '#ff9f1c', standard: '#4cc9f0', low: '#a78bfa', ink: '#23233a', muted: '#5d6178', card: '#ffffff', line: '#23233a', glass: '#f4f8fc' },
+  dark: { raw: '#8f98b8', out: '#3e4664', outText: '#8f98b8', lead: '#5fd4f7', de: '#5f9dff', en: '#ff8080', pt: '#3fe0cf',
+    hot: '#ffb347', standard: '#5fd4f7', low: '#b9a2ff', ink: '#eef0ff', muted: '#a7aed0', card: '#1e2645', line: '#0b0f22', glass: '#151c36' },
 };
-const REP_COLORS = ['ocean', 'coral', 'mint', 'violet', 'lime', 'pink'];
+export const HOUSE_COLORS = ['#3a86ff', '#ff6b6b', '#2ec4b6', '#f15bb5', '#80c442', '#8b5cf6'];
 
 export function createFlow({ canvas, tooltip }) {
   const ctx = canvas.getContext('2d');
-  let W = 1000, H = 600, R = 4, flow = null, step = 0, raf = 0, last = 0, t = 0, labels = [], c = PALETTE.light;
+  let W = 1000, H = 620, R = 4, flow = null, step = 0, raf = 0, last = 0, t = 0, labels = [], c = PALETTE.light, narrow = false;
+  let houses = []; // { rep, color, x, y, w, h (current), tx, ty, tw, th (target), lines }
   const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   function resize() {
     const w = canvas.clientWidth || 800;
-    const narrow = w < 560;
-    const cssH = narrow ? w * 1.2 : Math.min(w * 0.68, Math.max(460, window.innerHeight * 0.7));
-    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 4.2;
+    narrow = w < 600;
+    const cssH = narrow ? w * 1.45 : Math.min(w * 0.66, Math.max(480, window.innerHeight * 0.72));
+    W = 1000; H = Math.round(W * cssH / w); R = narrow ? 6 : 4;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(cssH * dpr);
     canvas.style.height = cssH + 'px';
     if (flow) layout(step, true);
   }
 
-  // Sunflower disc: organic, evenly filled cluster around (cx, cy).
-  // `chaos` scatters the dots so a cluster looks like a loose crowd.
+  // Loose, organic cluster around (cx, cy).
   function cluster(dots, cx, cy, spread = 1, chaos = 1) {
     const gap = R * 2.6 * spread;
     dots.forEach((d, k) => {
       const r = gap * 0.56 * Math.sqrt(k + 0.5) * (0.85 + hash(d.i + 11) * 0.3), a = k * 2.39996 + (hash(d.i) - 0.5) * 0.9 * chaos;
-      d.tx = cx + Math.cos(a) * r * 1.15 + (hash(d.i + 9) - 0.5) * gap * 1.1 * chaos;
-      d.ty = cy + Math.sin(a) * r * 0.9 + (hash(d.i + 5) - 0.5) * gap * 1.1 * chaos;
+      d.tx = cx + Math.cos(a) * r * 1.15 + (hash(d.i + 9) - 0.5) * gap * chaos;
+      d.ty = cy + Math.sin(a) * r * 0.9 + (hash(d.i + 5) - 0.5) * gap * chaos;
       d.ta = 1;
     });
-    return gap * 0.56 * Math.sqrt(dots.length + 0.5) * 0.92; // vertical radius
+    return gap * 0.56 * Math.sqrt(dots.length + 0.5) * 0.9;
   }
-  function label(cx, cy, radius, title, count, color) {
-    labels.push({ x: cx, y: cy - radius - 30, text: title, color: color || c.ink, size: 15, bold: true });
-    if (count != null) labels.push({ x: cx, y: cy - radius - 12, text: `${count}`, color: c.muted, size: 14 });
+  // Dots in neat rows inside a rectangle: leads seen through the windows.
+  function grid(dots, x, y, w, h) {
+    const n = Math.max(1, dots.length);
+    let cols = Math.max(1, Math.ceil(Math.sqrt(n * w / h)));
+    let rows = Math.ceil(n / cols);
+    const gap = Math.min(w / cols, h / rows, R * 3.2);
+    cols = Math.max(1, Math.floor(w / gap)); rows = Math.ceil(n / cols);
+    const ox = x + (w - cols * gap) / 2 + gap / 2, oy = y + h - rows * gap + gap / 2;
+    dots.forEach((d, k) => { d.tx = ox + (k % cols) * gap; d.ty = oy + Math.floor(k / cols) * gap; d.ta = 1; });
   }
+  const text = (x, y, s, o = {}) => labels.push({ x, y, text: s, color: o.color || c.ink, size: o.size || 14, bold: o.bold, align: o.align || 'center' });
+
+  // Where the houses stand. During the journey: a column on the right (a row
+  // at the bottom on phones). At the end: big, in a 3 x 2 grid.
+  function placeHouses(final) {
+    const team = flow.team, k = team.length;
+    team.forEach((rep, j) => {
+      const h = houses[j];
+      if (final) {
+        const cols = narrow ? 2 : 3, rowsN = Math.ceil(k / cols);
+        const top = narrow ? 70 : 30, cw = W / cols, ch = (H - top - (narrow ? 110 : 60)) / rowsN;
+        h.tw = cw * (narrow ? 0.8 : 0.72); h.th = ch * (narrow ? 0.62 : 0.64);
+        h.tx = cw * (j % cols) + (cw - h.tw) / 2; h.ty = top + ch * Math.floor(j / cols) + ch * 0.06;
+      } else if (narrow) {
+        const cw = W / 3;
+        h.tw = 150; h.th = 78;
+        h.tx = cw * (j % 3) + (cw - h.tw) / 2; h.ty = H * 0.72 + Math.floor(j / 3) * 135;
+      } else {
+        const ch = (H - 40) / k;
+        h.tw = 78; h.th = ch * 0.5;
+        h.tx = W * 0.775; h.ty = 20 + ch * j + ch * 0.32;
+      }
+    });
+  }
+  const houseCenter = h => [h.tx + h.tw / 2, h.ty + h.th / 2];
+  const houseOf = id => houses.find(h => h.rep.id === id);
 
   function layout(s, instant = false) {
     if (!flow) return;
     c = PALETTE[isDark() ? 'dark' : 'light'];
     labels = [];
-    const { dots, leads, team, model, stats } = flow;
-    const narrow = H > W;
+    const { dots, leads, stats } = flow;
     for (const d of dots) d.delay = instant ? 0 : hash(d.i + 3) * 0.6;
     const X = f => f * W, Y = f => f * H;
-    const cx = X(0.5), cy = Y(narrow ? 0.5 : 0.55);
-    const binOf = d => BINS.find(b => b[0] === d.fate);
+    const final = s === STEP_NAMES.length - 1;
+    placeHouses(final);
+    for (const h of houses) h.lines = null;
 
-    // Dropouts: once a dot leaves, it stays in its grey heap on the side.
-    if (s > 0) {
-      const spots = new Map();
-      for (const [k, name, at, pos] of BINS) {
-        if (at > s) continue;
-        const ds = dots.filter(d => d.fate === k);
-        if (!ds.length) continue;
-        const key = pos.join();
-        if (!spots.has(key)) spots.set(key, { pos, parts: [], ds: [] });
-        const g = spots.get(key);
-        g.parts.push([name, ds.length, at]); g.ds.push(...ds);
-      }
-      for (const { pos, parts, ds } of spots.values()) {
-        const left = pos[0] < 0.5;
-        const px = narrow ? (left ? 0.15 : 0.85) : pos[0], py = narrow ? 0.1 + pos[1] * 0.8 : pos[1];
-        const rad = cluster(ds, X(px), Y(py), 1.1, 1.2);
-        for (const d of ds) { d.color = 'out'; d.ta = 0.85; }
-        let ly = Y(py) + rad + 18;
-        for (const [name, n, at] of parts) {
-          labels.push({ x: X(px), y: ly, text: `${name} · ${n}`, color: c.outText, size: 13, bold: at === s });
-          ly += 17;
-        }
-      }
+    // Journey area: the crowd starts on the left and moves right step by step.
+    const jx = f => narrow ? X(0.5) : X(f);
+    const jy = narrow ? Y(0.3) : Y(0.4);
+    const bottom = narrow ? Y(0.64) : Y(0.86);
+
+    // Dropout heaps along the bottom, staying where they fell.
+    const heaps = new Map();
+    for (const [k, name, at, fx] of BINS) {
+      const ds = dots.filter(d => d.fate === k);
+      if (!ds.length || at > s) continue;
+      if (!heaps.has(fx)) heaps.set(fx, { parts: [], ds: [] });
+      heaps.get(fx).parts.push([name, ds.length, at]); heaps.get(fx).ds.push(...ds);
     }
-    const inCrowd = dots.filter(d => { const b = binOf(d); return !b || b[2] > s; });
+    for (const [fx, { parts, ds }] of heaps) {
+      const hx = narrow ? X(0.08 + fx * 1.6) : X(fx);
+      const rad = cluster(ds, hx, bottom, 0.9, 1.3);
+      for (const d of ds) { d.color = 'out'; d.ta = final ? 0 : 0.9; }
+      if (final) continue;
+      let ly = bottom + rad + 14;
+      for (const [name, n, at] of parts) { text(hx, ly, `${name} ${n}`, { color: c.outText, size: narrow ? 10 : 12.5, bold: at === s }); ly += narrow ? 26 : 15; }
+    }
+    const inPlay = dots.filter(d => { const b = binOf(d); return !b || b[2] > s; });
 
     if (s <= 3) {
-      // Until the merge step, everything still in play is one grey crowd.
-      // After it, only the real leads remain, and they get their colour.
-      const rad = cluster(inCrowd, cx, cy, 1.15, 1.1);
-      for (const d of inCrowd) d.color = s === 3 ? 'sky' : 'raw';
-      label(cx, cy, rad, s === 0 ? 'Rows arrived' : s === 3 ? 'Real leads' : 'Still in play', inCrowd.length);
+      const at = [jx([0.2, 0.25, 0.3, 0.34][s]), jy];
+      const rad = cluster(inPlay, ...at, 1.1, 1.1);
+      for (const d of inPlay) d.color = s === 3 ? 'lead' : 'raw';
+      text(at[0], at[1] - rad - 26, s === 0 ? 'Rows arrived' : s === 3 ? 'Real leads' : 'Still in play', { bold: true, size: 15 });
+      text(at[0], at[1] - rad - 9, `${inPlay.length}`, { color: c.muted, size: 13 });
     } else if (s === 4) {
-      // Score floors: each band one floor higher. Nobody drops out here:
-      // a low score still gets a rep, the score only decides which one.
-      const hs = model.high_score;
-      const bands = [['Low', d => d < 0.1, 'violet'], ['Medium', d => d >= 0.1 && d < 0.2, 'sky'], ['Good', d => d >= 0.2 && d < hs, 'mint'], [`Hot · ${Math.round(hs * 100)}%+`, d => d >= hs, 'sun']];
-      const pos = narrow ? [[0.36, 0.82], [0.64, 0.64], [0.36, 0.44], [0.64, 0.24]] : [[0.3, 0.8], [0.42, 0.64], [0.54, 0.48], [0.66, 0.32]];
-      bands.forEach(([name, test, col], j) => {
-        const ds = leads.filter(d => test(+d.lead.lead_score));
-        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 1.05);
-        for (const d of ds) d.color = col;
-        label(X(pos[j][0]), Y(pos[j][1]), rad, name, ds.length);
+      // Enrich: language, the first thing that decides who can take a lead.
+      const order = ['de', 'en', 'pt'], names = { de: 'German', en: 'English', pt: 'Portuguese' };
+      const pos = narrow ? [[0.3, 0.26], [0.7, 0.2], [0.72, 0.42]] : [[0.36, 0.42], [0.58, 0.24], [0.6, 0.6]];
+      order.forEach((k, j) => {
+        const ds = leads.filter(d => d.lead.language === k);
+        if (!ds.length) return;
+        const rad = cluster(ds, X(pos[j][0]), Y(pos[j][1]), 1);
+        for (const d of ds) d.color = k;
+        text(X(pos[j][0]), Y(pos[j][1]) - rad - 24, names[k], { bold: true, size: 15 });
+        text(X(pos[j][0]), Y(pos[j][1]) - rad - 8, `${ds.length}`, { color: c.muted, size: 13 });
       });
-    } else if (s === 5 || s === 6) {
-      // Partner leads peel off to Caro first. Then the rest split by language;
-      // leads with no free rep for their language and service go to Caro's queue.
-      const caro = [X(narrow ? 0.64 : 0.68), Y(narrow ? 0.2 : 0.28)];
-      const partner = leads.filter(d => d.cat === 'partner');
-      const r1 = cluster(partner, ...caro, 1);
-      for (const d of partner) d.color = 'pink';
-      label(...caro, r1, 'Partner → Caro', partner.length);
-      if (s === 5) {
-        const rest = leads.filter(d => d.cat !== 'partner');
-        const at = [X(narrow ? 0.42 : 0.4), Y(narrow ? 0.62 : 0.62)];
-        const rad = cluster(rest, ...at, 1.1);
-        for (const d of rest) d.color = 'sky';
-        label(...at, rad, 'To the sales team', rest.length);
-      } else {
-        const queue = [X(narrow ? 0.64 : 0.7), Y(narrow ? 0.86 : 0.78)];
-        const q = leads.filter(d => d.cat === 'queue');
-        const rq = cluster(q, ...queue, 1);
-        for (const d of q) d.color = 'sun';
-        label(...queue, rq, 'No free rep → queue', q.length);
-        const rest = leads.filter(d => d.cat !== 'partner' && d.cat !== 'queue');
-        const names = { de: 'German', en: 'English', pt: 'Portuguese' }, cols = { de: 'ocean', en: 'coral', pt: 'mint' };
-        const n = k => rest.filter(d => d.lead.language === k).length;
-        const keys = [...new Set(rest.map(d => d.lead.language))].sort((a, b) => n(b) - n(a));
-        const pos = narrow ? [[0.36, 0.46], [0.36, 0.8], [0.64, 0.56], [0.5, 0.94]] : [[0.36, 0.5], [0.5, 0.82], [0.47, 0.2], [0.3, 0.86]];
-        keys.forEach((k, j) => {
-          const ds = rest.filter(d => d.lead.language === k);
-          const p = pos[Math.min(j, pos.length - 1)];
-          const rad = cluster(ds, X(p[0]), Y(p[1]));
-          for (const d of ds) d.color = cols[k] || 'violet';
-          label(X(p[0]), Y(p[1]), rad, names[k] || k, ds.length);
+    } else if (s === 5) {
+      // Score: three lanes. Colour is now priority and stays with the lead.
+      const lanes = [['hot', 'Hot: senior rep first'], ['standard', 'Standard: lowest workload'], ['low', 'Low: not a senior rep']];
+      lanes.forEach(([k, name], j) => {
+        const ds = leads.filter(d => d.tier === k);
+        const cx = narrow ? X(0.5) : X(0.5), cy = narrow ? Y(0.1 + j * 0.17) : Y(0.17 + j * 0.25);
+        const gap = R * 2.6, cols = Math.ceil(ds.length / (narrow ? 5 : 8));
+        ds.forEach((d, q) => {
+          d.tx = cx + ((q % cols) - cols / 2) * gap + (hash(d.i + 7) - 0.5) * gap * 0.9;
+          d.ty = cy + (Math.floor(q / cols) - (narrow ? 2.5 : 3.5)) * gap + (hash(d.i + 8) - 0.5) * gap * 0.9; d.ta = 1; d.color = k;
         });
-      }
-    } else if (s === 7) {
-      team.forEach((rep, j) => {
-        const ds = leads.filter(d => d.lead.owner_rep_id === rep.id);
-        const px = narrow ? 0.36 + (j % 2) * 0.28 : 0.3 + (j % 3) * 0.2;
-        const py = narrow ? 0.24 + Math.floor(j / 2) * 0.28 : 0.34 + Math.floor(j / 3) * 0.42;
-        const rad = cluster(ds, X(px), Y(py), 1);
-        for (const d of ds) d.color = REP_COLORS[j % REP_COLORS.length];
-        label(X(px), Y(py), rad, rep.name, ds.length);
+        const lx = cx - cols * gap / 2 - 12;
+        if (narrow) { text(cx, cy - 4 * gap - 6, `${name} · ${ds.length}`, { bold: true, size: 13 }); }
+        else { text(lx, cy - 7, name.split(':')[0], { bold: true, size: 15, align: 'right' }); text(lx, cy + 11, `${ds.length}`, { color: c.muted, size: 13, align: 'right' }); }
       });
-    } else if (s === 8) {
-      const rad = cluster([...leads].sort((a, b) => a.i - b.i), cx, cy, 1);
-      labels.push({ x: cx, y: cy - rad - 34, text: 'crm_import.csv', color: c.ink, size: 20, bold: true, box: true });
-      labels.push({ x: cx, y: cy + rad + 24, text: `${stats.leads} rows, ready to upload`, color: c.muted, size: 14 });
+      // Senior houses get a hint: they wait for the hot lane.
+      for (const h of houses) if (h.rep.seniority === 'senior' && !h.rep.partner) h.lines = 'hot';
+    } else if (s === 6) {
+      // Match: each lead floats in front of the reps who could take it
+      // (language + service). Partner leads and leads nobody fits go to Caro.
+      for (const d of leads) {
+        const cs = d.eligible.map(id => houseCenter(houseOf(id)));
+        const mx = cs.reduce((a, p) => a + p[0], 0) / cs.length, my = cs.reduce((a, p) => a + p[1], 0) / cs.length;
+        const spreadOut = 1 + (cs.length - 1) * 0.6;
+        if (narrow) { d.tx = mx + (hash(d.i + 4) - 0.5) * 220; d.ty = Y(0.5) + (hash(d.i + 6) - 0.5) * Y(0.13); }
+        else { d.tx = W * 0.57 + hash(d.i + 4) * W * 0.16; d.ty = my + (hash(d.i + 6) - 0.5) * 34 * spreadOut; }
+        d.ta = 1; d.color = d.tier;
+      }
+      text(narrow ? X(0.5) : X(0.65), narrow ? Y(0.4) : Y(0.035), 'Who could take it?', { bold: true, size: 15 });
+    } else if (final) {
+      // Assign: every lead inside the house of the rep who gets it.
+      for (const h of houses) {
+        const ds = leads.filter(d => d.owner === h.rep.id).sort((a, b) => ['hot', 'standard', 'low'].indexOf(a.tier) - ['hot', 'standard', 'low'].indexOf(b.tier) || a.i - b.i);
+        const roof = h.th * 0.3, pad = 12;
+        grid(ds, h.tx + pad, h.ty + roof + pad, h.tw - pad * 2, h.th - roof - pad * 2);
+        for (const d of ds) d.color = d.tier;
+        const p = stats.perRep.find(r => r.id === h.rep.id);
+        const extra = h.rep.partner ? `${p.partner} partner · ${p.queue} queue` : `${p.hot} hot · ${p.low} low`;
+        const sc = narrow ? 2.2 : 1;
+        text(h.tx + h.tw / 2, h.ty + h.th + 18 * sc, `${h.rep.name} · ${p.n}`, { bold: true, size: 16 });
+        text(h.tx + h.tw / 2, h.ty + h.th + 37 * sc, extra, { color: c.muted, size: 13 });
+      }
+      if (narrow) { text(W / 2, H - 60, `${stats.leads} leads assigned, none without a rep.`, { color: c.muted, size: 13 }); text(W / 2, H - 24, `${stats.dropped} rows dropped in cleaning.`, { color: c.muted, size: 13 }); }
+      else text(W / 2, H - 16, `${stats.leads} leads assigned, none left without a rep. ${stats.dropped} rows dropped in cleaning (rejected.csv).`, { color: c.muted, size: 13.5 });
     }
+    if (s >= 5) legend();
     finish(instant);
   }
 
+  function legend() {
+    const items = [['hot', 'Hot'], ['standard', 'Standard'], ['low', 'Low']];
+    let x = 24; const y = narrow ? 30 : 22;
+    labels.push({ legend: items, x, y });
+  }
+
   function finish(instant) {
-    if (instant && flow) for (const d of flow.dots) { d.x = d.tx; d.y = d.ty; d.a = d.ta ?? 1; d.delay = 0; }
+    if (instant && flow) {
+      for (const d of flow.dots) { d.x = d.tx; d.y = d.ty; d.a = d.ta ?? 1; d.delay = 0; }
+      for (const h of houses) Object.assign(h, { x: h.tx, y: h.ty, w: h.tw, h: h.th });
+    }
   }
 
   function frame(ms) {
     const dt = Math.min(0.05, (ms - (last || ms)) / 1000); last = ms; t += dt;
     if (flow) {
+      const k = Math.min(1, dt * 3.2);
       for (const d of flow.dots) {
         if (d.delay > 0) { d.delay -= dt; continue; }
-        let tx = d.tx, ty = d.ty;
-        // Gentle float, so the crowd feels alive.
-        const amp = step === 0 ? 5 : 2.2;
-        tx += Math.sin(t * 1.1 + d.i * 0.7) * amp; ty += Math.cos(t * 0.9 + d.i * 1.3) * amp;
-        const k = Math.min(1, dt * 3.2);
+        const still = step === STEP_NAMES.length - 1 && d.fate === 'lead';
+        const amp = still ? 0 : step === 0 ? 5 : 2;
+        const tx = d.tx + Math.sin(t * 1.1 + d.i * 0.7) * amp, ty = d.ty + Math.cos(t * 0.9 + d.i * 1.3) * amp;
         d.x += (tx - d.x) * k; d.y += (ty - d.y) * k; d.a += ((d.ta ?? 1) - d.a) * k;
       }
+      for (const h of houses) { h.x += (h.tx - h.x) * k; h.y += (h.ty - h.y) * k; h.w += (h.tw - h.w) * k; h.h += (h.th - h.h) * k; }
     }
     draw();
     raf = requestAnimationFrame(frame);
+  }
+
+  function drawHouse(h) {
+    const final = step === STEP_NAMES.length - 1;
+    const roof = h.h * 0.3, body = h.h - roof;
+    ctx.lineJoin = 'round'; ctx.lineWidth = final ? 3 : 2.5; ctx.strokeStyle = c.line;
+    // Roof in the rep's colour.
+    ctx.fillStyle = h.color;
+    ctx.beginPath(); ctx.moveTo(h.x - 6, h.y + roof); ctx.lineTo(h.x + h.w / 2, h.y); ctx.lineTo(h.x + h.w + 6, h.y + roof); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Body: a window you can see the leads through.
+    ctx.fillStyle = final ? c.glass : c.card;
+    ctx.fillRect(h.x, h.y + roof, h.w, body); ctx.strokeRect(h.x, h.y + roof, h.w, body);
+    if (!final) {
+      // Door and window, so it reads as a house at small size.
+      ctx.fillStyle = h.color; ctx.globalAlpha = 0.85;
+      const dw = h.w * 0.2, dh = body * 0.55;
+      ctx.fillRect(h.x + h.w * 0.62, h.y + h.h - dh, dw, dh);
+      ctx.globalAlpha = 0.35; ctx.fillRect(h.x + h.w * 0.16, h.y + roof + body * 0.25, h.w * 0.28, body * 0.35);
+      ctx.globalAlpha = 1;
+      const tag = h.rep.partner ? 'partners + queue' : `${h.rep.seniority} · ${h.rep.languages.join(' ')}`;
+      ctx.textAlign = narrow ? 'center' : 'left'; ctx.textBaseline = 'middle';
+      const lx = narrow ? h.x + h.w / 2 : h.x + h.w + 14, ly = narrow ? h.y + h.h + 16 : h.y + h.h * 0.45;
+      ctx.font = `800 ${narrow ? 22 : 14.5}px Nunito, system-ui, sans-serif`; ctx.fillStyle = c.ink; ctx.fillText(h.rep.name, lx, ly);
+      ctx.font = `600 ${narrow ? 18 : 12}px Nunito, system-ui, sans-serif`; ctx.fillStyle = h.lines === 'hot' ? c.hot : c.muted;
+      ctx.fillText(h.lines === 'hot' ? 'senior: hot first' : tag, lx, ly + (narrow ? 22 : 16));
+    }
   }
 
   function draw() {
@@ -266,26 +342,31 @@ export function createFlow({ canvas, tooltip }) {
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (!flow) return;
+    for (const h of houses) drawHouse(h);
     for (const d of flow.dots) {
       if (d.a < 0.02) continue;
       ctx.globalAlpha = d.a;
-      ctx.fillStyle = c[d.color] || c.sky;
+      ctx.fillStyle = c[d.color] || c.lead;
       ctx.beginPath(); ctx.arc(d.x, d.y, R, 0, Math.PI * 2); ctx.fill();
       if (d === hover) { ctx.strokeStyle = c.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(d.x, d.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
     }
     ctx.globalAlpha = 1;
+    ctx.textBaseline = 'middle';
     for (const l of labels) {
-      ctx.font = `${l.bold ? 800 : 600} ${l.size}px Nunito, system-ui, sans-serif`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      if (l.box) {
-        const w = ctx.measureText(l.text).width + 32, h = l.size + 20;
-        ctx.fillStyle = c.card; ctx.strokeStyle = c.line; ctx.lineWidth = 3;
-        roundRect(l.x - w / 2, l.y - h / 2, w, h, 8); ctx.fill(); ctx.stroke();
+      if (l.legend) {
+        let x = l.x;
+        ctx.font = `700 ${narrow ? 28 : 13}px Nunito, system-ui, sans-serif`; ctx.textAlign = 'left';
+        for (const [k, name] of l.legend) {
+          const r0 = narrow ? 10 : 5;
+          ctx.fillStyle = c[k]; ctx.beginPath(); ctx.arc(x + r0, l.y, r0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = c.ink; ctx.fillText(name, x + r0 * 3, l.y); x += ctx.measureText(name).width + r0 * 7;
+        }
+        continue;
       }
-      ctx.fillStyle = l.color; ctx.fillText(l.text, l.x, l.y);
+      ctx.font = `${l.bold ? 800 : 600} ${l.size * (narrow ? 2.2 : 1)}px Nunito, system-ui, sans-serif`;
+      ctx.textAlign = l.align; ctx.fillStyle = l.color; ctx.fillText(l.text, l.x, l.y);
     }
   }
-  function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
   // Hover: the id and what happened to it.
   let hover = null;
@@ -305,14 +386,17 @@ export function createFlow({ canvas, tooltip }) {
 
   function describe(d) {
     const head = `<b>${esc(d.ext || d.id)}</b> <span class="t-mute">${esc(d.type.replace('lead.', ''))}</span>`;
-    const bin = BINS.find(b => b[0] === d.fate);
+    const bin = binOf(d);
     if (bin && bin[2] <= step) return `${head}<br>${esc(d.reason)}${d.host ? ` → ${esc(d.host)}` : ''}`;
     if (step < 3 || !d.lead) return head;
-    const l = d.lead;
-    if (step === 3) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${esc(l.service.replace(/_/g, ' '))}`;
-    if (step === 4) return `${head}<br>win chance ${Math.round(l.lead_score * 100)}% · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
-    if (step === 5 || step === 6) return `${head}<br>${esc(l.source.replace(/_/g, ' '))} · language ${esc(l.language)} · ${esc(l.service.replace(/_/g, ' '))}`;
-    return `${head}<br>${esc(l.owner_rep_id)} at ${esc(l.assigned_at_lisbon)}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
+    const l = d.lead, svc = esc(l.service.replace(/_/g, ' '));
+    if (step === 3) return `${head}<br>${esc(l.first_name)} ${esc(l.last_name)} · ${svc}`;
+    if (step === 4) return `${head}<br>language ${esc(l.language)} (${d.langSource === 'form' ? 'from the form' : d.langSource === 'message' ? 'read from the message' : 'assumed'})`;
+    if (step === 5) return `${head}<br>${d.tier} · win chance ${Math.round(l.lead_score * 100)}% · expected €${(+l.expected_value_eur).toLocaleString('en-US')}`;
+    const names = d.eligible.map(id => flow.team.find(t => t.id === id)?.name).join(', ');
+    if (step === 6) return `${head}<br>${l.language} · ${svc}<br>could go to: ${esc(names)}`;
+    const rep = flow.team.find(t => t.id === d.owner);
+    return `${head}<br>${esc(rep ? rep.name : d.owner)} · ${d.tier}<br><span class="t-mute">${esc(l.assignment_reason)}</span>`;
   }
 
   window.addEventListener('resize', () => resize());
@@ -321,10 +405,12 @@ export function createFlow({ canvas, tooltip }) {
   return {
     load(f) {
       const first = !flow;
-      flow = f; step = 0; resize();
-      // Rows drop in from above the first time.
-      for (const d of flow.dots) { d.x = W / 2 + (hash(d.i) - 0.5) * W * 0.8; d.y = -20 - hash(d.i + 2) * 200; d.a = 1; }
+      flow = f; step = 0;
+      houses = f.team.map((rep, j) => ({ rep, color: HOUSE_COLORS[j % HOUSE_COLORS.length], x: 0, y: 0, w: 0, h: 0 }));
+      resize();
+      for (const d of flow.dots) { d.x = -20 - hash(d.i + 2) * 200; d.y = H * 0.4 + (hash(d.i) - 0.5) * H * 0.6; d.a = 1; }
       layout(0);
+      for (const h of houses) Object.assign(h, { x: h.tx, y: h.ty, w: h.tw, h: h.th });
       if (first || !raf) raf = requestAnimationFrame(frame);
     },
     go(s) {

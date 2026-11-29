@@ -91,6 +91,14 @@ export function train(history) {
   model.base_rate = won.length / rows.length;
   const preds = rows.map(r => predict(model, r)).sort((a, b) => a - b);
   model.high_score = round(preds[Math.floor(preds.length * 0.8)], 2); // top 20% of past leads
+  model.low_score = round(preds[Math.floor(preds.length * 0.3)], 2); // bottom 30% of past leads
+  // How each priority tier did in the past: share of leads and real win rate.
+  const scored = rows.map(r => ({ p: predict(model, r), won: r.won, value: r.value }));
+  model.tiers = [['hot', model.high_score, 1.01], ['standard', model.low_score, model.high_score], ['low', 0, model.low_score]].map(([name, from, to]) => {
+    const g = scored.filter(x => x.p >= from && x.p < to);
+    const w = g.filter(x => x.won);
+    return { name, from, share: round(g.length / rows.length, 3), n: g.length, win_rate: round(w.length / g.length, 3) };
+  });
   model.check = { trained_on: rows.length, test_auc: round(testAuc, 3), test_size: test.length };
   model.win_rates = winRates(rows);
   model.speed = speedTable(rows);
@@ -117,6 +125,24 @@ function speedTable(rows) {
   });
 }
 const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
+
+// Priority tier of a score: hot (top 20% of past leads), low (bottom 30%), else standard.
+export function tierOf(model, score) {
+  if (score >= model.high_score) return 'hot';
+  if (score < (model.low_score ?? 0.1)) return 'low';
+  return 'standard';
+}
+
+// Why a lead got its score: start from the baseline lead and multiply the odds
+// by each factor that differs from it. Fully transparent, no black box.
+export function explain(model, f) {
+  const factors = [];
+  model.columns.forEach((c, j) => {
+    const [k, v] = c.split('=');
+    if (f[k] === v) factors.push({ feature: k, value: v, weight: model.weights[j], odds: round(Math.exp(model.weights[j]), 2) });
+  });
+  return { base: round(sigmoid(model.intercept), 3), factors, score: predict(model, f) };
+}
 
 export function scoreLead(model, lead) {
   const f = featuresOf(lead);

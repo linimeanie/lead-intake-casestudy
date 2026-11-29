@@ -1,5 +1,6 @@
 // Step 3: Route. The five business rules from the brief, in order.
 import { lisbonParts, lisbonToUtc, addDays, hhmm } from './time.js';
+import { tierOf } from './score.js';
 
 const WORKDAYS = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
 const SENIORITY = { senior: 3, mid: 2, junior: 1 };
@@ -47,10 +48,13 @@ export function route(lead, team, openOf, model) {
   const at = lead.created_at;
   const partnerManager = team.find(r => r.partner) || team.find(r => r.id === SALES_LEAD);
   const salesLead = team.find(r => r.id === SALES_LEAD) || partnerManager;
+  const tier = tierOf(model, lead.score ?? 0);
+  // Priority travels with the lead so the rep knows what to do first.
+  const priority = `priority ${tier}${lead.phone ? '' : ' (ask for phone)'}`;
   const give = (rep, reason) => {
     const slot = nextSlot(rep, at) || { at, now: true };
     const when = slot.now ? 'working now' : `${rep.id} starts ${weekdayTime(slot.at)}`;
-    return { owner: rep.id, assigned_at: lisbonParts(slot.at).text, reason: `${reason}; ${when}` };
+    return { owner: rep.id, assigned_at: lisbonParts(slot.at).text, reason: `${reason}; ${priority}; ${when}`, tier };
   };
 
   // Rule 2: partner leads always go to the partner manager.
@@ -72,14 +76,20 @@ export function route(lead, team, openOf, model) {
   if (!slots.length) return give(salesLead, `queue: no rep for ${need} available soon`);
   const first = Math.min(...slots.map(x => x.s.at.getTime()));
   let pool = slots.filter(x => x.s.at.getTime() === first).map(x => x.r);
-  // Score: best leads go to the most senior rep available.
-  const high = lead.score >= model.high_score;
+  // Rule 5, score: hot leads go to the most senior rep available; low leads
+  // stay away from seniors when someone else can take them, so senior time
+  // goes where the win chance is highest.
   let why = 'lowest workload';
-  if (high) {
-    const top = Math.max(...pool.map(r => SENIORITY[r.seniority] || 0));
-    const seniors = pool.filter(r => (SENIORITY[r.seniority] || 0) === top);
+  const rank = r => SENIORITY[r.seniority] || 0;
+  if (tier === 'hot') {
+    const top = Math.max(...pool.map(rank));
+    const seniors = pool.filter(r => rank(r) === top);
     if (seniors.length < pool.length) why = `high score -> ${seniors[0].seniority} rep`;
     pool = seniors;
+  } else if (tier === 'low') {
+    const top = Math.max(...pool.map(rank));
+    const others = pool.filter(r => rank(r) < top);
+    if (others.length) { why = 'low score -> not a senior rep'; pool = others; }
   }
   // Rule 3: fair distribution, the rep with the fewest open leads.
   pool.sort((a, b) => openOf(a.id) / a.max - openOf(b.id) / b.max || a.id.localeCompare(b.id));

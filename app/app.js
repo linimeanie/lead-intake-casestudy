@@ -1,32 +1,34 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS, DEFAULT_OPEN_DAYS } from '../src/pipeline.js';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=7';
+import { createFlow, buildFlow, STEP_NAMES } from './flow.js?v=8';
+import { renderLearnings } from './learn.js?v=8';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v2';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
-const pct = v => (v * 100).toFixed(1) + '%';
-const eur = v => 'EUR ' + Math.round(v).toLocaleString('en-US');
+const pct = v => Math.round(v * 100) + '%';
 const n = v => Number(v).toLocaleString('en-US');
 
-let model, teamCsv, defaultTeamCsv, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
+let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
 let flowView, flowData, playing = 0;
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last, lastCsv })); } catch { /* storage full or blocked: keep in memory only */ } }
 
 async function init() {
-  [model, defaultTeamCsv] = await Promise.all([
+  [model, defaultTeamCsv, history, spend] = await Promise.all([
     fetch('model/model.json').then(r => r.json()),
     fetch('data/sales_team.csv').then(r => r.text()),
+    fetch('data/historical_leads.csv').then(r => r.text()).then(t => parseCsv(t).rows),
+    fetch('data/ad_spend.csv').then(r => r.text()).then(t => parseCsv(t).rows).catch(() => []),
   ]);
   teamCsv = defaultTeamCsv;
   flowView = createFlow({ canvas: $('flow'), tooltip: $('tip') });
   bindUi();
-  if (!last || !lastCsv) await runSample(); else render();
+  if (!last || !lastCsv || !last.summary?.priority) await runSample(); else render();
 }
 
 function bindUi() {
@@ -47,15 +49,31 @@ function bindUi() {
       teamCsv = text; $('teaminfo').textContent = `Using ${f.name} (${reps.length} reps).`;
     } catch (err) { $('teaminfo').textContent = 'Could not read that team file: ' + err.message; }
   };
-  $('dl-crm').onclick = () => last && download('crm_import.csv', last.crmCsv, 'text/csv');
-  $('dl-rej').onclick = () => last && download('rejected.csv', last.rejectedCsv, 'text/csv');
-  $('dl-rep').onclick = () => last && download('run_report.txt', last.report, 'text/plain');
-  $('downloads').onclick = e => { const b = e.target.closest('[data-open]'); if (b) openViewer(b.dataset.open); };
+  $('downloads').onclick = e => {
+    const b = e.target.closest('[data-dl],[data-open]'); if (!b || !last) return;
+    if (b.dataset.open) return openViewer(b.dataset.open);
+    const k = b.dataset.dl;
+    if (k === 'crm') download('crm_import.csv', last.crmCsv, 'text/csv');
+    if (k === 'rej') download('rejected.csv', last.rejectedCsv, 'text/csv');
+    if (k === 'rep') download('run_report.txt', last.report, 'text/plain');
+  };
   $('viewer-close').onclick = () => $('viewer').close();
   $('flow-back').onclick = () => { stopPlay(); goStep(flowView.step - 1); };
   $('flow-next').onclick = () => { stopPlay(); goStep(flowView.step + 1); };
   $('flow-play').onclick = () => (playing ? stopPlay() : play());
   $('flow-steps').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { stopPlay(); goStep(+b.dataset.s); } };
+  for (const b of document.querySelectorAll('.tabs [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
+  document.addEventListener('click', e => { const a = e.target.closest('[data-go-tab]'); if (a) { e.preventDefault(); showTab(a.dataset.goTab); } });
+  const want = location.hash === '#learnings' ? 'learn' : 'run';
+  showTab(want, true);
+}
+
+function showTab(tab, quiet) {
+  for (const b of document.querySelectorAll('.tabs [data-tab]')) b.setAttribute('aria-selected', b.dataset.tab === tab);
+  $('v-run').hidden = tab !== 'run'; $('v-learn').hidden = tab !== 'learn';
+  if (!quiet) window.scrollTo({ top: 0 });
+  try { window.history.replaceState(null, '', tab === 'learn' ? '#learnings' : '#'); } catch { /* sandboxed */ }
+  if (tab === 'run' && flowView && flowData) flowView.go(flowView.step);
 }
 
 async function runSample() {
@@ -88,13 +106,18 @@ function render() {
     : 'Empty. The next file starts with an empty CRM.';
   $('downloads').hidden = !last;
   $('flow-panel').hidden = !last;
-  if (!last) { $('fileinfo').textContent = ''; return; }
+  if (!last) { $('fileinfo').textContent = ''; renderLearnings($('learn-body'), { history, spend, model, last: null, team: parseTeam(parseCsv(teamCsv).rows) }); return; }
   const s = last.summary;
-  $('fileinfo').innerHTML = `<b>${esc(s.file)}</b> · ${s.events} events · ${s.imported} leads ready · ${last.ms ?? '?'} ms`;
-  flowData = buildFlow(lastCsv, last, parseTeam(parseCsv(teamCsv).rows), model);
+  $('fileinfo').innerHTML = `<b>${esc(s.file)}</b><br>${n(s.events)} rows in, ${n(s.imported)} leads out · ${last.ms ?? '?'} ms`;
+  $('n-crm').textContent = `${n(last.crm.length)} leads, CRM template`;
+  $('n-rej').textContent = `${n(last.rejected.length)} rows with reason`;
+  $('n-rep').textContent = 'per rep, actions for the CRM';
+  const team = parseTeam(parseCsv(teamCsv).rows);
+  flowData = buildFlow(lastCsv, last, team, model);
   $('flow-steps').innerHTML = STEP_NAMES.map((nm, i) => `<li><button data-s="${i}"><span>${i + 1}</span>${nm}</button></li>`).join('');
   flowView.load(flowData);
   goStep(0);
+  renderLearnings($('learn-body'), { history, spend, model, last, team });
 }
 
 function goStep(i) {
@@ -102,10 +125,11 @@ function goStep(i) {
   i = Math.max(0, Math.min(STEP_NAMES.length - 1, i));
   flowView.go(i);
   for (const b of $('flow-steps').querySelectorAll('button')) { b.setAttribute('aria-current', +b.dataset.s === i ? 'step' : 'false'); b.classList.toggle('done', +b.dataset.s < i); }
-  const t = STEP_TEXT[i](flowData.stats, last.summary);
-  $('flow-lead').innerHTML = t.lead;
+  const t = STEP_TEXT[i](flowData.stats);
+  $('flow-lead').textContent = t.what;
+  $('flow-why').innerHTML = [['Why', t.why], ['Uses', t.uses], ['Result', t.result], ['We learn', t.learn], ['Next', t.next]]
+    .filter(([, v]) => v).map(([k, v]) => `<div class="fact"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   $('flow-extra').innerHTML = t.extra || '';
-  $('flow-why').innerHTML = t.why.map(w => `<li>${w}</li>`).join('');
   $('flow-back').disabled = i === 0;
   $('flow-next').disabled = i === STEP_NAMES.length - 1;
 }
@@ -116,59 +140,76 @@ function play() {
   playing = setInterval(() => {
     if (flowView.step >= STEP_NAMES.length - 1) return stopPlay();
     goStep(flowView.step + 1);
-  }, 3200);
+  }, 4200);
 }
 function stopPlay() { clearInterval(playing); playing = 0; $('flow-play').textContent = 'Play all'; }
 
-// Left panel: what happens in each step and why. Counts live on the scheme.
+// Left panel: one short answer per question, and how the step leads on.
+// Counts live on the scheme; here only shares and rules.
 const STEP_TEXT = [
-  () => ({
-    lead: 'Every row of the uploaded file is one grey dot: new leads, updates and deletion requests, from web forms, chat and the partner API.',
-    why: ['Rows come in delivery order and in any state: repeated, messy or fake.', 'Each step does one thing. Any dot that drops out moves to a grey heap on the side and stays there.'],
+  s => ({
+    what: 'Every row of the file becomes a grey dot. The houses on the right are the sales team.',
+    why: 'We see the whole pool before anything is decided.',
+    uses: 'The raw CSV: new leads, updates and deletion requests, in delivery order.',
+    result: `All rows are still in play. ${pct((s.events - s.leads) / s.events)} of them will not become a lead of their own.`,
+    next: 'Throw out what the source sent twice.',
+  }),
+  s => ({
+    what: 'Repeated events drop out.',
+    why: 'The source sometimes sends the same event again. Without this, a person would be imported twice.',
+    uses: 'event_id, in this file and in earlier runs.',
+    result: 'Each event counts once. Repeats go to the grey heap and to rejected.csv.',
+    learn: `${pct(s.bins.repeat / s.events)} of rows were repeats: worth raising with the form provider.`,
+    next: 'Check that each row is a real, reachable person.',
   }),
   () => ({
-    lead: 'Repeated events drop out.',
-    why: ['The same event_id twice (in this file or an earlier run) is processed once.', 'The source sometimes sends an event again; without this, a lead would be imported twice.'],
+    what: 'Rows we cannot work with drop out.',
+    why: 'A rep cannot call a lead with no name or no way to reach them, and test leads waste time.',
+    uses: 'Name, email, phone and simple test patterns ("Test Test", test@…). A bad email is fine if the phone works.',
+    result: 'Each dropped row is written to rejected.csv with every reason.',
+    next: 'Join rows that belong to the same lead or person.',
   }),
-  () => ({
-    lead: 'Rows we cannot use drop out.',
-    why: ['<b>Missing name:</b> no first or last name.', '<b>No way to contact:</b> no valid email and no valid phone. A bad email alone is fine if the phone works.',
-      '<b>Test lead:</b> names like "Test Test", emails like test@…, messages like "bitte ignorieren".', 'Every dropped row is written to rejected.csv with its reason.'],
+  s => ({
+    what: 'Updates and duplicates join their lead; deletion requests remove it. What is left are the real leads, now in colour.',
+    why: 'One person should have one lead and one owner.',
+    uses: 'external_id for updates; the same email or phone, even typed differently, for duplicates.',
+    result: 'Fields are filled from the joined rows, and phones and emails are tidied.',
+    learn: `${pct(s.leads / s.events)} of rows became a lead.`,
+    next: 'Make sure we know the lead’s language, because it limits who can take it.',
   }),
-  () => ({
-    lead: 'Rows that belong to another lead join it. What is left are the real leads, now in colour.',
-    why: ['<b>Update:</b> fills in only the fields it carries, often a phone added later.', '<b>Same person:</b> same email or phone, even typed differently, merges into the first lead.',
-      '<b>Deletion request:</b> the lead is removed (GDPR); only its id is kept.', 'Tidied on the way: emails lower-cased, phones to +49…, languages and services to codes.'],
+  s => ({
+    what: 'Each lead gets a language, without anyone checking by hand.',
+    why: 'Language is the strictest routing rule: only some reps speak English or Portuguese.',
+    uses: 'The form’s language field first. If it is empty, the message text. If that gives no clue, German, because every rep speaks it.',
+    result: `${pct(s.langSource.form / s.leads)} from the form, ${pct(s.langSource.message / s.leads)} read from the message, ${pct(s.langSource.assumed / s.leads)} assumed. No lead waits for a check.`,
+    learn: `Portuguese is the bottleneck: ${pct(s.lang.pt / s.leads)} of leads, and only one rep in the pool speaks it.`,
+    next: 'Score each lead, so we know where senior time pays off.',
   }),
-  () => ({
-    lead: 'Each lead gets a win chance, learned from 3,200 past leads. Nobody drops out here: the score only decides which rep gets the lead.',
-    why: [`<b>Project stage</b> matters most: rejected application ${pct(model.win_rates.project_stage.rejected_needs_fix.rate)} won vs just an idea ${pct(model.win_rates.project_stage.idea.rate)}.`,
-      `<b>Channel:</b> partner ${pct(model.win_rates.channel.partner.rate)} vs Meta ${pct(model.win_rates.channel.meta.rate)}. <b>Phone given:</b> ${pct(model.win_rates.phone_given.yes.rate)} vs ${pct(model.win_rates.phone_given.no.rate)}.`,
-      `<b>Hot</b> = ${Math.round(model.high_score * 100)}% chance or more, the top fifth of past leads. Hot leads go to senior reps first.`,
-      `Scored before routing because the last routing rule needs it. Tested on the newest 30% of past leads: AUC ${model.check.test_auc}.`],
+  s => ({
+    what: 'Each lead gets a win chance and a priority.',
+    why: 'Not every lead is worth the same. A senior rep’s hour should go where the chance is highest.',
+    uses: `What we know at intake: project stage, channel, phone given, service, language. Weights learned from 3,200 past leads (<a href="#learnings" data-go-tab="learn">see Learnings</a>).`,
+    result: `<b>Hot</b> (top 20% of past leads, won ${pct(model.tiers[0].win_rate)}) goes to a senior rep first. <b>Low</b> (bottom 30%, won ${pct(model.tiers[2].win_rate)}) stays away from seniors. ${pct(s.askPhone / s.leads)} have no phone: the rep asks for one first.`,
+    learn: `Nobody is dropped for a low score: even low leads win ${pct(model.tiers[2].win_rate)}, worth about €${n(Math.round(model.tiers[2].win_rate * model.value_overall))} each.`,
+    next: 'Find the reps who could take each lead.',
   }),
-  () => ({
-    lead: 'Rule 1: partner leads always go to the partner manager, Caro.',
-    why: ['They come through the partner API and are the warmest leads.', 'Caro is kept out of the normal pool, so she has room for partners and the queue.'],
+  s => ({
+    what: 'Each lead moves towards the reps who could take it.',
+    why: 'A rep must speak the language and cover the service. Partner leads always go to Caro, the partner manager.',
+    uses: 'sales_team.csv: languages, services, seniority.',
+    result: 'Leads that only one rep can take sit right in front of that house. The others sit between their options.',
+    learn: `${pct(s.single / s.leads)} of leads have only one possible rep, so that rep’s capacity decides how fast they are served.`,
+    next: 'Choose one rep per lead.',
   }),
-  () => ({
-    lead: 'Rules 2 and 3: the rep must speak the language, cover the service, be present and have room.',
-    why: [...[['de', 'German'], ['en', 'English'], ['pt', 'Portuguese']].map(([k, nm]) => { const who = flowData.team.filter(t => t.languages.includes(k) && !t.partner).map(t => t.name); return `<b>${nm}:</b> ${who.length === 1 ? 'only ' + who[0] : who.join(', ')}.`; }),
-      `<b>Room:</b> a lead counts as open for ${last.summary.open_days == null ? 'ever' : last.summary.open_days + ' days'}; a rep at max open leads is skipped.`,
-      '<b>Nobody fits:</b> the lead goes to Caro as "queue", so no lead is lost.'],
-  }),
-  () => ({
-    lead: 'Rules 4 and 5: every lead lands with one rep.',
-    why: ['<b>Time:</b> working hours are in Lisbon. A rep working now gets it; after hours, the one who starts first.', '<b>Hot leads</b> go to the most senior rep who can take them; the rest to the lowest workload.',
-      'The reason for each lead is written into assignment_reason.'],
-  }),
-  () => ({
-    lead: 'The same leads, now one file in the exact CRM template format.',
-    why: ['<b>rejected.csv:</b> every row that dropped out, with the reason.', '<b>run_report.txt:</b> leads per rep and actions for the CRM.', 'The next file is checked against this run, so nobody is imported twice.'],
-    extra: `<button class="btn" onclick="document.getElementById('dl-crm').click()">Download crm_import.csv</button>`,
+  s => ({
+    what: 'Every lead lands in exactly one house.',
+    why: 'This answers the question: which rep gets which lead?',
+    uses: `Capacity (a lead counts as open for ${s.openDays == null ? 'ever' : s.openDays + ' days'}), absences, Lisbon working hours, and the priority from the score.`,
+    result: 'Among the reps who can start first: hot to the most senior, low away from seniors, the rest to the lowest workload. If nobody has room, the lead goes to Caro as "queue", so no lead is lost.',
+    learn: 'Every lead’s reason is in assignment_reason, so each choice can be checked.',
+    extra: `<button class="btn" onclick="document.querySelector('[data-dl=crm]').click()">Download crm_import.csv</button>`,
   }),
 ];
-
 
 function openViewer(kind) {
   if (!last) return;
@@ -188,7 +229,5 @@ function download(name, text, type) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-
 
 init().catch(e => { $('err').textContent = 'Could not start: ' + e.message; $('err').hidden = false; });

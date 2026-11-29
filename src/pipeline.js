@@ -106,6 +106,8 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     queue: crm.filter(r => r.assignment_reason.startsWith('queue')).length,
     updates_applied: folded.leads.reduce((s, l) => s + (l.updates || 0), 0),
     expected_value: crm.reduce((s, r) => s + r.expected_value_eur, 0),
+    priority: Object.fromEntries(['hot', 'standard', 'low'].map(t => [t, crm.filter(r => r.assignment_reason.includes(`priority ${t}`)).length])),
+    ask_phone: crm.filter(r => r.assignment_reason.includes('(ask for phone)')).length,
     per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
     open_days: openDays,
     reasons: countReasons(rejected),
@@ -153,6 +155,7 @@ export function reportText(s, state) {
   L.push('');
   L.push(`Imported ${s.imported} leads, rejected ${s.rejected}, merged ${s.merged} duplicates into existing leads, ${s.deleted} deleted on request, ${s.updates_applied} updates applied.`);
   L.push(`Expected value of imported leads: EUR ${s.expected_value.toLocaleString('en-US')}.`);
+  L.push(`Priority: ${s.priority.hot} hot (senior rep first, call today), ${s.priority.standard} standard, ${s.priority.low} low (not a senior rep). ${s.ask_phone} leads have no phone: ask for one first.`);
   L.push('');
   L.push(`Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);
   for (const r of s.per_rep) L.push(`  ${r.id} ${r.name.padEnd(10)} ${String(r.this_run).padStart(4)} / ${String(r.open).padStart(4)} / ${r.max}${r.open > r.max ? '  OVER CAPACITY' : ''}`);
