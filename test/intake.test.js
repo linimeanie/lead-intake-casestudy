@@ -221,6 +221,8 @@ test('partner quota: a lead past the last week of the data is held and assigned 
   const next = run({ eventsCsv: csvOf([p('c', { occurred_at_utc: '2026-11-24T10:00:00Z', project_stage: 'idea' })]), teamCsv: smallTeam, model, state: first.state, now: new Date('2026-11-28T12:00:00Z') });
   assert.equal(next.crm.find(c => c.external_id === 'a').assigned_at_lisbon, '2026-11-23 09:00');
   assert.match(next.rejected.find(r => r.external_id === 'c').reason, /carried over to next week/);
+  // A later file goes on counting weeks from the first one in memory.
+  assert.deepEqual(next.byWeek.map(w => w.n), [2]);
 });
 
 test('partner quota on the case file: never more than the quota in a week, nothing lost', () => {

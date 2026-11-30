@@ -1,8 +1,8 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=29';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=30';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=22';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=23';
 import { renderLearnings } from './learn.js?v=13';
 
 const $ = id => document.getElementById(id);
@@ -228,7 +228,7 @@ const STEP_TEXT = [
     title: 'Keep the best, within quota',
     what: 'Every hot lead stays; medium leads stay while a fitting rep has room this week.',
     outLabel: s.bins.carry ? 'Not pursued or next week' : 'Not pursued', nextLabel: 'Selected',
-    result: 'Not pursued leads go to rejected.csv, so marketing can nurture them.' + (s.bins.carry ? ` ${s.bins.carry} partner lead${s.bins.carry === 1 ? '' : 's'} did not fit Caro’s quota this week: carried over to next week (in rejected.csv for now, assigned first by the next run).` : ''),
+    result: 'Not pursued leads go to rejected.csv, so marketing can nurture them.' + (s.bins.carry ? ` ${s.bins.carry} partner lead${s.bins.carry === 1 ? '' : 's'} did not fit Caro’s quota this week: carried over to next week (in rejected.csv for now; the next file puts them back in Caro’s pool, ranked by score).` : ''),
     next: 'Sort by language.',
     why: 'A rep’s week is the scarce resource. Filling it with the highest chances first wins the most contracts.',
     uses: 'Weekly quota per rep, worked week by week, best score first. Partner leads always stay, up to Caro’s quota; the rest carry over to next week by score.',
@@ -260,7 +260,7 @@ const STEP_TEXT = [
 function dlScope() {
   if (dlWeek === 'all' || !last?.byWeek) return null;
   const i = last.byWeek.findIndex(w => w.week === dlWeek);
-  return i < 0 ? null : { ...last.byWeek[i], n: i + 1 };
+  return i < 0 ? null : { ...last.byWeek[i], n: last.byWeek[i].n ?? i + 1 };
 }
 function renderDownloads() {
   const weeks = last?.byWeek || [], el = $('dl-weeks');

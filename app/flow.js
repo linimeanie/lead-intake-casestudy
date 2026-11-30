@@ -139,24 +139,29 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     ev: leads.reduce((a, d) => a + +d.lead.expected_value_eur, 0),
     openDays: s.open_days,
   };
-  return { dots, leads, scored, stats, team, model, week, weeks, weekLabel: weekLabel(weeks, allDots) };
+  return { dots, leads, scored, stats, team, model, week, weeks, weekLabel: weekLabel(weeks, allDots, result.state) };
 }
 
 // Tab labels: "16–20 Nov", "21–27 Nov", "28 Nov – 1 Dec". A week runs from
 // the Saturday before it to Friday; the first and last week are cut to the
 // dates that are in the file.
-function weekLabel(weeks, dots) {
+function weekLabel(weeks, dots, state) {
+  // Number weeks from the first week the memory knows, so a later file
+  // continues the count (Week 3, Week 4) instead of starting at Week 1.
+  const known = Object.values(state?.leads || {}).map(l => l.wk).filter(Boolean);
+  const first = [...known, ...weeks].sort()[0];
+  const num = w => Math.round((Date.parse(w) - Date.parse(first)) / 6048e5) + 1;
   const day = d => +d.slice(8, 10), mon = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
   const range = (a, b) => a === b ? `${day(a)} ${mon(a)}` : mon(a) === mon(b) ? `${day(a)}–${day(b)} ${mon(b)}` : `${day(a)} ${mon(a)} – ${day(b)} ${mon(b)}`;
   const dates = dots.map(d => { const t = parseUtc(d.raw.occurred_at_utc); return t ? lisbonDate(t) : ''; }).filter(Boolean).sort();
-  const first = dates[0], last = dates[dates.length - 1];
-  return Object.fromEntries(weeks.map((w, j) => {
+  const firstDay = dates[0], last = dates[dates.length - 1];
+  return Object.fromEntries(weeks.map(w => {
     let a = addDays(w, -2), b = addDays(w, 4);
-    if (first && a < first) a = first < w ? first : w;
+    if (firstDay && a < firstDay) a = firstDay < w ? firstDay : w;
     if (last && b > last) b = last;
     // A week after the file's last day holds only carried-over partner leads.
-    if (last && a > last) return [w, { name: `Week ${j + 1}`, days: `from ${day(w)} ${mon(w)}, carried over` }];
-    return [w, { name: `Week ${j + 1}`, days: range(a, b) }];
+    if (last && a > last) return [w, { name: `Week ${num(w)}`, days: `from ${day(w)} ${mon(w)}, carried over` }];
+    return [w, { name: `Week ${num(w)}`, days: range(a, b) }];
   }));
 }
 
