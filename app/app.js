@@ -3,7 +3,7 @@ import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
 import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=23';
-import { renderLearnings } from './learn.js?v=13';
+import { renderLearnings } from './learn.js?v=14';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v11';

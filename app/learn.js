@@ -115,7 +115,7 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
   const maxLog = Math.max(...factors.map(f => Math.abs(f.w)));
   const baseP = 1 / (1 + Math.exp(-model.intercept));
   const T = Object.fromEntries(model.tiers.map(t => [t.name, t]));
-  const cal = model.check.calibration, calMax = cal ? Math.max(...cal.quintiles.flatMap(q => [q.predicted, q.actual])) : 1;
+  const cal = model.check.calibration, calMax = cal ? Math.max(...[...cal.quintiles, ...cal.tiers].flatMap(q => [q.predicted, q.actual])) : 1;
 
   // ---- D. this file
   const money = (() => {
@@ -245,7 +245,8 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
       <div class="tbl plain"><table class="calib"><thead><tr><th>Leads, by predicted chance</th><th class="num">Leads</th><th class="num">Predicted</th><th class="num">Actual win rate</th><th>Predicted vs actual</th></tr></thead><tbody>
         ${cal.quintiles.map((q, i) => `<tr><td>${['Lowest fifth', 'Second fifth', 'Middle fifth', 'Fourth fifth', 'Highest fifth'][i]}</td><td class="num">${n(q.n)}</td><td class="num">${pct(q.predicted, 1)}</td><td class="num">${pct(q.actual, 1)}</td>
           <td><span class="calbar"><i class="pred" style="width:${(q.predicted / calMax * 100).toFixed(1)}%"></i><i class="act" style="width:${(q.actual / calMax * 100).toFixed(1)}%"></i></span></td></tr>`).join('')}
-        ${cal.tiers.map(t => `<tr class="tier-row"><td><span class="dot ${t.name}"></span>${{ hot: 'Hot', standard: 'Medium', low: 'Low' }[t.name]} tier</td><td class="num">${n(t.n)}</td><td class="num">${pct(t.predicted, 1)}</td><td class="num">${pct(t.actual, 1)}</td><td></td></tr>`).join('')}
+        ${cal.tiers.map(t => `<tr class="tier-row"><td><span class="dot ${t.name}"></span>${{ hot: 'Hot', standard: 'Medium', low: 'Low' }[t.name]} tier</td><td class="num">${n(t.n)}</td><td class="num">${pct(t.predicted, 1)}</td><td class="num">${pct(t.actual, 1)}</td>
+          <td><span class="calbar"><i class="pred" style="width:${(t.predicted / calMax * 100).toFixed(1)}%"></i><i class="act" style="width:${(t.actual / calMax * 100).toFixed(1)}%"></i></span></td></tr>`).join('')}
       </tbody></table></div>
       <div class="legend-row"><span><i class="cal-key pred"></i>Predicted</span><span><i class="cal-key act"></i>Actual</span></div>
       <p class="small">Brier score ${cal.brier.toFixed(3)} vs ${cal.brier_base.toFixed(3)} for always guessing the average (lower is better, ${Math.round((1 - cal.brier / cal.brier_base) * 100)}% better). On these newer leads the model predicted ${pct(cal.predicted_mean, 1)} on average; ${pct(cal.actual_rate, 1)} actually won.</p>
