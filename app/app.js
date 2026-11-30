@@ -7,6 +7,8 @@ import { renderLearnings } from './learn.js?v=15';
 
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v11';
+// Bump when the rules change, so results saved by an older version are dropped.
+const RULES = 'r3-absence-quota';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
@@ -15,14 +17,14 @@ const n = v => Number(v).toLocaleString('en-US');
 let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), shown = loadShown(), last = shown.last || null, lastCsv = shown.lastCsv || null;
 let flowView, flowData, playing = 0, curWeek = null, flowTeam = null, dlWeek = 'all', weekNames = {};
 
-function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
+function load() { try { const v = JSON.parse(localStorage.getItem(KEY)); return v && v.rules === RULES ? v : { state: emptyState() }; } catch { return { state: emptyState() }; } }
 // Two kinds of saved data: the memory of earlier runs lives in localStorage
 // (kept across visits), the results on screen live in sessionStorage (kept
 // when the tab is refreshed, gone in a new tab or visit, so a visit opens clean).
-function loadShown() { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } }
+function loadShown() { try { const v = JSON.parse(sessionStorage.getItem(KEY)) || {}; return v.rules === RULES ? v : {}; } catch { return {}; } }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state })); } catch { /* storage blocked: keep in memory only */ }
-  try { sessionStorage.setItem(KEY, JSON.stringify({ last, lastCsv })); } catch { /* storage full or blocked */ }
+  try { localStorage.setItem(KEY, JSON.stringify({ rules: RULES, state: memory.state })); } catch { /* storage blocked: keep in memory only */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ rules: RULES, last, lastCsv })); } catch { /* storage full or blocked */ }
 }
 
 async function init() {
