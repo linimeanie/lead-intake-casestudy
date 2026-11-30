@@ -363,12 +363,15 @@ export function createFlow({ canvas, tooltip, card }) {
 
     // Skips on the ground, left: what was cleaned out, and what we chose not to pursue.
     const skipX = narrow ? [X(0.2), X(0.62)] : [X(0.07), X(0.215)];
-    const skipY = narrow ? groundY - (houses[0]?.th || 0) - fs(26) : groundY;
+    const skipY = narrow ? groundY - (houses[0]?.th || 0) - fs(34) : groundY;
     for (const [which, j] of [['clean', 0], ['skip', 1]]) {
       const ds = dots.filter(d => { const b = binOf(d); return b && b[3] === which && b[2] <= s; });
       if (!ds.length || final) { for (const d of ds) d.ta = 0; continue; }
       for (const d of ds) d.lie = false;
       const hh = heap(ds, skipX[j], skipY);
+      // On a phone the houses fill the ground, so each pile rests on its own
+      // small grass ledge above the roofs instead of on the houses.
+      if (narrow) labels.push({ kind: 'ledge', x: skipX[j], y: skipY, w: Math.min(W * 0.36, 7 * PW * 2.05 + fs(14)) });
       for (const d of ds) { d.color = 'out'; d.ta = 0.95; }
       const parts = BINS.filter(b => b[3] === which && b[2] <= s && stats.bins[b[0]]);
       title(skipX[j], skipY - hh - fs(22) - parts.length * fs(15), which === 'clean' ? 'Cleaned out' : stats.bins.carry ? 'Not pursued or next week' : 'Not pursued', ds.length, { small: true });
@@ -416,8 +419,8 @@ export function createFlow({ canvas, tooltip, card }) {
         if (!ds.length) continue;
         const speakers = houses.filter(h => h.rep.languages.includes(k));
         const xs = speakers.map(h => h.tx + h.tw / 2);
-        const cx = k === 'de' ? (narrow ? X(0.4) : X(0.5)) : k === 'en' ? (narrow ? X(0.8) : X(0.82)) : xs[0];
-        const cy = k === 'de' ? (narrow ? Y(0.24) : Y(0.32)) : k === 'en' ? (narrow ? Y(0.2) : Y(0.24)) : (narrow ? Y(0.52) : Y(0.56));
+        const cx = k === 'de' ? (narrow ? X(0.4) : X(0.5)) : k === 'en' ? (narrow ? X(0.8) : X(0.82)) : narrow ? X(0.8) : xs[0];
+        const cy = k === 'de' ? (narrow ? Y(0.24) : Y(0.32)) : k === 'en' ? (narrow ? Y(0.2) : Y(0.24)) : (narrow ? Y(0.36) : Y(0.56));
         const rad = cluster(ds.sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier)), cx, cy, 1, 0.9);
         for (const d of ds) d.color = d.tier;
         title(cx, cy - rad - 18, names[k], ds.length);
@@ -627,6 +630,15 @@ export function createFlow({ canvas, tooltip, card }) {
 
   function drawLabel(l) {
     ctx.textBaseline = 'middle';
+    if (l.kind === 'ledge') {
+      const bs = fs(5), n = Math.ceil(l.w / bs), x0 = l.x - n * bs / 2;
+      for (let q = 0; q < n; q++) for (let r = 0; r < 2; r++) {
+        const v = hash(q * 7 + r * 13) * 0.08 - 0.04;
+        ctx.fillStyle = shade(r === 0 ? c.grass : c.earth, v); ctx.fillRect(x0 + q * bs, l.y + r * bs, bs, bs);
+        if (r === 0) { ctx.fillStyle = shade(c.grassTop, v); ctx.fillRect(x0 + q * bs, l.y, bs, bs * 0.34); }
+      }
+      return;
+    }
     if (l.kind === 'skip') {
       // A small skip (waste container) under the heap.
       const bs = narrow ? 18 : 9, n = narrow ? 9 : 9;
@@ -685,7 +697,7 @@ export function createFlow({ canvas, tooltip, card }) {
     ctx.clearRect(0, 0, W, H);
     if (!flow) return;
     drawBackground();
-    for (const l of labels) if (l.kind === 'skip') drawLabel(l);
+    for (const l of labels) if (l.kind === 'skip' || l.kind === 'ledge') drawLabel(l);
     for (const h of houses) drawHouse(h);
     const town = step === STEP_NAMES.length - 1;
     ctx.imageSmoothingEnabled = false;
@@ -707,7 +719,7 @@ export function createFlow({ canvas, tooltip, card }) {
     }
     ctx.globalAlpha = 1;
     if (hover) { ctx.strokeStyle = c.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hover.x, hover.y, R + 3, 0, Math.PI * 2); ctx.stroke(); }
-    for (const l of labels) if (l.kind !== 'skip') drawLabel(l);
+    for (const l of labels) if (l.kind !== 'skip' && l.kind !== 'ledge') drawLabel(l);
   }
   function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 

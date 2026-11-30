@@ -2,7 +2,7 @@
 import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=30';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=23';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=24';
 import { renderLearnings } from './learn.js?v=15';
 
 const $ = id => document.getElementById(id);
@@ -30,7 +30,11 @@ async function init() {
   bindUi();
   // Memory saved by an older version of the app cannot be reused: start clean.
   if (last && !last.summary?.priority) { memory = { state: emptyState() }; last = null; lastCsv = null; save(); }
-  if (!last || !lastCsv) await runSample(); else render();
+  // The page always opens clean: no results shown until a file is chosen.
+  // The memory of earlier runs (quota used, leads already in the CRM, partner
+  // leads carried over) is kept, so an uploaded file builds on it.
+  last = null; lastCsv = null;
+  render();
 }
 
 function bindUi() {
@@ -81,17 +85,19 @@ function showTab(tab, quiet) {
 
 async function runSample() {
   const text = await fetch('data/lead_events.csv').then(r => r.text());
-  process(text, 'lead_events.csv');
+  // The case file is the demo: it always runs from a clean memory, so
+  // opening it twice never turns every row into a repeat.
+  process(text, 'lead_events.csv', true);
 }
 async function readFile(f) { process(await f.text(), f.name); }
 
-function process(text, name) {
+function process(text, name, fresh = false) {
   $('err').hidden = true;
   const t0 = performance.now();
   try {
     const od = $('opendays').value;
     const remember = $('remember').checked;
-    const result = run({ eventsCsv: text, teamCsv, model, state: remember ? memory.state : emptyState(), fileName: name, openDays: od === 'none' ? null : od === 'week' ? 'week' : Number(od) });
+    const result = run({ eventsCsv: text, teamCsv, model, state: remember && !fresh ? memory.state : emptyState(), fileName: name, openDays: od === 'none' ? null : od === 'week' ? 'week' : Number(od) });
     memory.state = result.state;
     last = { ...result, ms: Math.round(performance.now() - t0) };
     lastCsv = text;
