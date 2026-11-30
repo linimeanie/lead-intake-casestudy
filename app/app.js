@@ -12,11 +12,18 @@ const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
 const n = v => Number(v).toLocaleString('en-US');
 
-let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), last = memory.last || null, lastCsv = memory.lastCsv || null;
+let model, teamCsv, defaultTeamCsv, history, spend, memory = load(), shown = loadShown(), last = shown.last || null, lastCsv = shown.lastCsv || null;
 let flowView, flowData, playing = 0, curWeek = null, flowTeam = null, dlWeek = 'all', weekNames = {};
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || { state: emptyState() }; } catch { return { state: emptyState() }; } }
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state, last, lastCsv })); } catch { /* storage full or blocked: keep in memory only */ } }
+// Two kinds of saved data: the memory of earlier runs lives in localStorage
+// (kept across visits), the results on screen live in sessionStorage (kept
+// when the tab is refreshed, gone in a new tab or visit, so a visit opens clean).
+function loadShown() { try { return JSON.parse(sessionStorage.getItem(KEY)) || {}; } catch { return {}; } }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ state: memory.state })); } catch { /* storage blocked: keep in memory only */ }
+  try { sessionStorage.setItem(KEY, JSON.stringify({ last, lastCsv })); } catch { /* storage full or blocked */ }
+}
 
 async function init() {
   [model, defaultTeamCsv, history, spend] = await Promise.all([
@@ -30,10 +37,9 @@ async function init() {
   bindUi();
   // Memory saved by an older version of the app cannot be reused: start clean.
   if (last && !last.summary?.priority) { memory = { state: emptyState() }; last = null; lastCsv = null; save(); }
-  // The page always opens clean: no results shown until a file is chosen.
+  // A new visit opens clean; a refresh of the same tab keeps the results.
   // The memory of earlier runs (quota used, leads already in the CRM, partner
   // leads carried over) is kept, so an uploaded file builds on it.
-  last = null; lastCsv = null;
   render();
 }
 
