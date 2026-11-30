@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseCsv, toCsv } from '../src/csv.js';
 import { normPhone, normEmail, normService, normLanguage, validate, testReason, mergeSamePerson, foldEvents, detectLanguage } from '../src/clean.js';
-import { parseTeam, nextSlot, route } from '../src/route.js';
+import { parseTeam, nextSlot, route, weekCap } from '../src/route.js';
 import { fit, predict, auc } from '../src/score.js';
 import { run, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js';
 import { lisbonParts, parseUtc } from '../src/time.js';
@@ -233,4 +233,13 @@ test('partner quota on the case file: never more than the quota in a week, nothi
   assert.equal(r.byWeek.length, 3);
   assert.equal(r.byWeek.reduce((a, w) => a + w.crm, 0), r.crm.length);
   assert.equal(r.byWeek.reduce((a, w) => a + w.rejected, 0), r.rejected.length);
+});
+
+test('absence: the weekly quota is max/5 per working day, hot leads still all get a rep', () => {
+  const moritz = team.find(t => t.id === 'rep_02');
+  assert.equal(weekCap(moritz, '2026-11-16'), 25);
+  assert.equal(weekCap(moritz, '2026-11-23'), 10); // absent Mon-Wed
+  const r = run({ eventsCsv: read('data/lead_events.csv'), teamCsv, model, now: new Date('2026-11-28T12:00:00Z') });
+  assert.equal(r.crm.filter(c => c.owner_rep_id === 'rep_02' && c.work_week === '2026-11-23').length, 10);
+  assert.equal(r.summary.priority.hot, 133);
 });

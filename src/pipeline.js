@@ -4,7 +4,7 @@
 import { parseCsv, toCsv } from './csv.js';
 import { foldEvents, validate, mergeSamePerson, personKeys } from './clean.js';
 import { scoreLead, tierOf } from './score.js';
-import { parseTeam, route } from './route.js';
+import { parseTeam, route, weekCap } from './route.js?v=2';
 import { isoUtc, lisbonParts, lisbonToUtc, workWeekOf, parseUtc, addDays } from './time.js';
 
 export const CRM_COLUMNS = ['external_id', 'created_at_utc', 'first_name', 'last_name', 'email', 'phone', 'postcode',
@@ -116,13 +116,13 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
       if (!partner && lead.tier === 'low') { notPursued.push([lead, `not pursued: low score (${lead.score.toFixed(2)})`]); continue; }
       // A carried lead is worked from the start of the week it was carried to.
       const carried = lead.carriedFrom ? { ...lead, created_at: weekStart } : lead;
-      if (partner && pm && openDays === 'week' && openCount(state, pm.id, carried.created_at, openDays) >= pm.max) {
+      if (partner && pm && openDays === 'week' && openCount(state, pm.id, carried.created_at, openDays) >= weekCap(pm, wk)) {
         lead.carriedFrom ||= wk;
         const next = addDays(wk, 7);
         if (next > lastWeek) held.push({ lead, week: next, from: wk }); else add(next, lead);
         continue;
       }
-      const r = route(carried, team, (id, when) => openCount(state, id, openDays === 'week' ? carried.created_at : (when || carried.created_at), openDays), model);
+      const r = route(carried, team, (id, when) => openCount(state, id, openDays === 'week' ? carried.created_at : (when || carried.created_at), openDays), model, openDays === 'week' ? r => weekCap(r, wk) : r => r.max);
       if (lead.carriedFrom) r.reason += `; carried over from the week of ${shortDate(lead.carriedFrom)} (partner quota full)`;
       if (!partner && lead.tier === 'standard' && r.reason.startsWith('queue')) { notPursued.push([lead, `not pursued: medium score, no rep with room this week (${lead.score.toFixed(2)})`]); continue; }
       crm.push({
@@ -173,7 +173,7 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
     ask_phone: crm.filter(r => r.assignment_reason.includes('(ask for phone)')).length,
     held: held.length,
     carried: Object.entries(crm.filter(r => r.assignment_reason.includes('carried over')).reduce((a, r) => ({ ...a, [r.work_week]: (a[r.work_week] || 0) + 1 }), {})).sort(),
-    per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays)),
+    per_rep: perRep(team, crm, id => openCount(state, id, lastLeadTime(imported, now), openDays), openDays === 'week' ? r => weekCap(r, workWeekOf(lastLeadTime(imported, now))) : r => r.max),
     open_days: openDays,
     reasons: countReasons(rejected),
     crm_deletions: crmDeletions, crm_updates: crmUpdates, unknown_deletions: deletedNow,
@@ -218,9 +218,9 @@ function forget(state, id) {
   delete state.leads[id];
 }
 
-function perRep(team, crm, openOf) {
+function perRep(team, crm, openOf, capOf) {
   return team.map(r => ({
-    id: r.id, name: r.name, max: r.max, open: openOf(r.id),
+    id: r.id, name: r.name, max: capOf(r), open: openOf(r.id),
     this_run: crm.filter(c => c.owner_rep_id === r.id).length,
     queue: crm.filter(c => c.owner_rep_id === r.id && c.assignment_reason.startsWith('queue')).length,
   }));
@@ -247,7 +247,7 @@ export function reportText(s, state) {
   if (s.carried?.length) L.push(`Partner leads carried over because the partner manager's weekly quota was full (best scores first, the rest next week): ${s.carried.map(([w, k]) => `${k} now worked in the week of ${shortDate(w)}`).join(', ')}.`);
   if (s.held) L.push(`${s.held} partner lead${s.held === 1 ? '' : 's'} did not fit the partner manager's quota in the last week of the data: carried over to next week, listed in rejected.csv for now and kept in state.json, so the next run puts ${s.held === 1 ? 'it' : 'them'} back into the partner manager's pool, ranked by score with that week's new partner leads.`);
   L.push('');
-  L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (work weeks; a Sat/Sun lead counts for the next week):'
+  L.push(s.open_days === 'week' ? 'Leads per rep (this run / in the week of the last lead / weekly quota). Capacity is a weekly quota (work weeks; a Sat/Sun lead counts for the next week), max_open_leads / 5 per working day, so absent days lower it:'
     : `Leads per rep (this run / open at the last lead / capacity). A lead counts as open for ${s.open_days == null ? 'ever' : s.open_days + ' days'}:`);
   for (const r of s.per_rep) L.push(`  ${r.id} ${r.name.padEnd(10)} ${String(r.this_run).padStart(4)} / ${String(r.open).padStart(4)} / ${r.max}${r.open > r.max ? '  OVER CAPACITY' : ''}`);
   if (s.queue) L.push(`  ${s.queue} leads went to rep_06 as "queue": nobody eligible had capacity or the right language/service.`);

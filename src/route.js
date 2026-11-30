@@ -26,6 +26,16 @@ const split = s => String(s || '').split(/[;,|]/).map(x => x.trim().toLowerCase(
 
 export const isAbsent = (rep, date) => rep.absent.some(([a, b]) => date >= a && date <= b);
 
+// Weekly quota for a work week (Monday date): max_open_leads is for a full
+// five-day week, so a rep gets max/5 per working day, e.g. 25 -> 5 a day,
+// and only 10 in a week with three absent days.
+export function weekCap(rep, wk) {
+  if (!wk) return rep.max;
+  let days = 0;
+  for (let i = 0; i < 5; i++) if (!isAbsent(rep, addDays(wk, i))) days++;
+  return Math.round(rep.max * days / 5);
+}
+
 // When can this rep first work on a lead that arrives at `at`?
 // Now if they are working, otherwise their next start (Mon-Fri, not absent).
 export function nextSlot(rep, at) {
@@ -45,7 +55,7 @@ const SALES_LEAD = 'rep_06';
 
 // Assign one lead. `openOf(rep_id, when)` returns how much of that rep's
 // capacity is used at `when` (the time the rep would start on this lead).
-export function route(lead, team, openOf, model) {
+export function route(lead, team, openOf, model, capOf = r => r.max) {
   const at = lead.created_at;
   const partnerManager = team.find(r => r.partner) || team.find(r => r.id === SALES_LEAD);
   const salesLead = team.find(r => r.id === SALES_LEAD) || partnerManager;
@@ -61,7 +71,7 @@ export function route(lead, team, openOf, model) {
   // Rule 2: partner leads always go to the partner manager.
   if (lead.source === 'partner_api' && partnerManager) {
     const pmAt = (nextSlot(partnerManager, at) || { at }).at;
-    const over = openOf(partnerManager.id, pmAt) >= partnerManager.max ? ' (over capacity)' : '';
+    const over = openOf(partnerManager.id, pmAt) >= capOf(partnerManager) ? ' (over capacity)' : '';
     return give(partnerManager, `partner_api -> partner manager${over}`);
   }
 
@@ -72,7 +82,7 @@ export function route(lead, team, openOf, model) {
   if (!fit.length) return give(salesLead, `queue: no rep for ${need}`);
   // Rule 3: capacity (absences are handled by nextSlot).
   const startOf = r => (nextSlot(r, at) || { at }).at;
-  const free = fit.filter(r => openOf(r.id, startOf(r)) < r.max);
+  const free = fit.filter(r => openOf(r.id, startOf(r)) < capOf(r));
   if (!free.length) return give(salesLead, `queue: all reps for ${need} are at capacity`);
   // Rule 4: whoever can start soonest. Working now beats starting later. Out
   // of hours, every rep who starts on the first working day counts as equally
@@ -99,7 +109,7 @@ export function route(lead, team, openOf, model) {
     if (others.length) { why = 'low score -> not a senior rep'; pool = others; }
   }
   // Rule 3: fair distribution, the rep with the fewest open leads.
-  pool.sort((a, b) => openOf(a.id, startOf(a)) / a.max - openOf(b.id, startOf(b)) / b.max || a.id.localeCompare(b.id));
+  pool.sort((a, b) => openOf(a.id, startOf(a)) / capOf(a) - openOf(b.id, startOf(b)) / capOf(b) || a.id.localeCompare(b.id));
   return give(pool[0], `${need}; ${why}`);
 }
 

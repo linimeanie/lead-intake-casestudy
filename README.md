@@ -68,7 +68,7 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 ### 3 Route (`src/route.js`)
 1. `partner_api` leads always go to the partner manager (rep_06).
 2. The rep must speak the language and cover the service.
-3. Below max open leads and not absent.
+3. Below the weekly quota and not absent. The quota is max_open_leads / 5 per working day, so an absent day lowers it (Moritz, absent Mon–Wed of week 2: 25 → 10). Hot leads are placed first, so they take the room and medium leads drop out.
 4. Times are in Lisbon. If an eligible rep is working now, they get it. Out of hours, every eligible rep who starts on the next working day (Mon–Fri) counts as equally soon, so a rep who starts at 08:00 does not get every night and weekend lead. `assigned_at_lisbon` is when that rep can start.
 5. Among the reps who can start first: hot → most senior; then lowest workload (used ÷ quota).
 
@@ -85,14 +85,14 @@ Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal
 - Deletion of a lead imported in an earlier run cannot be done through an import file, so the report lists it under `ACTION: delete these leads from the CRM`. Same for updates to earlier leads.
 
 ## Result on the case file
-648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 327 (expected value EUR 334k): all 133 hot, 193 medium and 1 partner lead with a low score. Not pursued: 141 low, 62 medium with no rep free that week; 8 partner leads carried over to next week. Per rep: Ferdinand 56, Moritz 56, Leo 46, Carla 46, Sarah 34, Caro 89 (all partner leads; no hot lead had to queue). 31 partner leads from week 2 did not fit Caro's quota of 30: the best 24 of them are worked in week 3. The 8 that still don't fit (7 of those plus 1 from week 3) are past the last week of the data, so they are carried over to next week: listed in rejected.csv for now and kept in state.json, and the next run puts them back into Caro's pool for the week of 7 December, where they compete by score with that week's new partner leads.
+648 events → 110 rows cleaned out (40 repeated, 14 missing last name, 4 test leads, 45 joined their lead, 7 deleted), 538 real leads scored (133 hot, 259 medium, 146 low). Selected 312 (expected value EUR 323k): all 133 hot, 178 medium and 1 partner lead with a low score. Not pursued: 141 low, 77 medium with no rep free that week; 8 partner leads carried over to next week. Per rep: Ferdinand 56, Moritz 41, Leo 46, Carla 46, Sarah 34, Caro 89 (all partner leads; no hot lead had to queue). 31 partner leads from week 2 did not fit Caro's quota of 30: the best 24 of them are worked in week 3. The 8 that still don't fit (7 of those plus 1 from week 3) are past the last week of the data, so they are carried over to next week: listed in rejected.csv for now and kept in state.json, and the next run puts them back into Caro's pool for the week of 7 December, where they compete by score with that week's new partner leads.
 
-Per work week. Weeks are worked out from the file: a week is Monday to Friday, and a lead that arrives on Saturday or Sunday belongs to the next week, so each week bucket runs Saturday to Friday. The first week starts with the first lead, the last one ends with the last lead. Quotas: Ferdinand 25, Moritz 25, Leo 20, Carla 20, Sarah 15, Caro 30.
+Per work week. Weeks are worked out from the file: a week is Monday to Friday, and a lead that arrives on Saturday or Sunday belongs to the next week, so each week bucket runs Saturday to Friday. The first week starts with the first lead, the last one ends with the last lead. Quotas: Ferdinand 25, Moritz 25 (10 in week 2, absent three days), Leo 20, Carla 20, Sarah 15, Caro 30.
 
 | Rep | Week 1 (16–20 Nov) | Week 2 (21–27 Nov) | Week 3 (28 Nov – 1 Dec) |
 |---|---|---|---|
 | Ferdinand | 25 | 25 | 6 |
-| Moritz | 25 | 25 | 6 |
+| Moritz | 25 | 10 (absent Mon–Wed) | 6 |
 | Leo | 20 | 20 | 6 |
 | Carla | 20 | 20 | 6 |
 | Sarah | 15 | 15 | 4 |

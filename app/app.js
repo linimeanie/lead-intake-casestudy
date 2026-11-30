@@ -1,8 +1,8 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=30';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=31';
 import { parseCsv } from '../src/csv.js';
-import { parseTeam } from '../src/route.js';
-import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=24';
+import { parseTeam } from '../src/route.js?v=2';
+import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=25';
 import { renderLearnings } from './learn.js?v=15';
 
 const $ = id => document.getElementById(id);

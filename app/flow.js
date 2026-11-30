@@ -5,6 +5,7 @@
 // out lands in one of two skips on the left: "cleaned out" and "not pursued".
 import { parseCsv } from '../src/csv.js';
 import { tierOf } from '../src/score.js';
+import { weekCap } from '../src/route.js?v=2';
 import { parseUtc, lisbonParts, workWeekOf, addDays } from '../src/time.js';
 const lisbonDate = t => lisbonParts(t).date;
 
@@ -132,7 +133,7 @@ export function buildFlow(eventsCsv, result, team, model, week = null) {
     keptTiers: Object.fromEntries(TIERS.map(k => [k, n(leads, d => d.tier === k)])),
     lang: Object.fromEntries(['de', 'en', 'pt'].map(k => [k, n(leads, d => d.language === k)])),
     partner: n(leads, d => d.cat === 'partner'), carried: n(leads, d => d.carried), queue: n(leads, d => d.cat === 'queue'),
-    weeklyQuota: pool.reduce((a, t) => a + t.max, 0),
+    weeklyQuota: pool.reduce((a, t) => a + weekCap(t, week), 0),
     perRep: team.map(t => ({ ...t, n: n(leads, d => d.owner === t.id), hot: n(leads, d => d.owner === t.id && d.tier === 'hot'),
       partner: n(leads, d => d.owner === t.id && d.cat === 'partner'), queue: n(leads, d => d.owner === t.id && d.cat === 'queue'),
       ev: leads.filter(d => d.owner === t.id).reduce((a, d) => a + +d.lead.expected_value_eur, 0) })),
@@ -604,12 +605,13 @@ export function createFlow({ canvas, tooltip, card }) {
     if (!narrow) { ctx.font = `600 ${fs(11)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = soft; ctx.fillText(' · ' + role, cx - (nw + rw) / 2 + nw, base + fs(17.5)); }
     langTags(h.rep.languages, cx, base + fs(35), !onEarth);
     if (final && h.stat) {
-      const quota = h.rep.max * (flow.week ? 1 : Math.max(1, flow.weeks.length)), used = h.stat.n;
+      const quota = (flow.week ? weekCap(h.rep, flow.week) : flow.weeks.reduce((a, w) => a + weekCap(h.rep, w), 0) || h.rep.max), used = h.stat.n;
       const bw = Math.min(h.w, fs(120)), bh = fs(5), by = base + fs(51);
       ctx.fillStyle = onEarth ? 'rgba(255,255,255,.25)' : c.badgeLine; roundRect(cx - bw / 2, by, bw, bh, bh / 2); ctx.fill();
       ctx.fillStyle = used > quota ? '#ffb4a2' : onEarth ? '#ffffff' : h.color; roundRect(cx - bw / 2, by, bw * Math.min(1, used / quota), bh, bh / 2); ctx.fill();
       ctx.textAlign = 'center'; ctx.font = `700 ${fs(10.5)}px Nunito, system-ui, sans-serif`; ctx.fillStyle = soft;
-      ctx.fillText(`${used} of ${quota}${flow.week ? ' this week' : ''}${h.rep.partner ? ' · partners' : ''}`, cx, by + fs(14));
+      const off = flow.week ? Math.round((h.rep.max - weekCap(h.rep, flow.week)) * 5 / h.rep.max) : 0;
+      ctx.fillText(`${used} of ${quota}${flow.week ? ' this week' : ''}${off ? ` · ${off} day${off > 1 ? 's' : ''} off` : ''}${h.rep.partner ? ' · partners' : ''}`, cx, by + fs(14));
     }
   }
 
@@ -776,7 +778,7 @@ export function createFlow({ canvas, tooltip, card }) {
   }
   function houseCard(h) {
     const p = flow.stats.perRep.find(r => r.id === h.rep.id);
-    const quota = h.rep.max * (flow.week ? 1 : Math.max(1, flow.weeks.length));
+    const quota = (flow.week ? weekCap(h.rep, flow.week) : flow.weeks.reduce((a, w) => a + weekCap(h.rep, w), 0) || h.rep.max);
     const mine = flow.leads.filter(d => d.owner === h.rep.id).sort((a, b) => b.score - a.score);
     const med = mine.filter(d => d.tier === 'standard').length, low = mine.filter(d => d.tier === 'low').length;
     return `<small class="sc-over" style="color:${h.color}">${ROLE_NAME[roleOf(h.rep)]}</small><h4>${esc(h.rep.name)}</h4>
