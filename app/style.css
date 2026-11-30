@@ -316,3 +316,9 @@ table.calib th:not(:last-child),table.calib td:not(:last-child){width:1%;white-s
 table.calib th:last-child,table.calib td:last-child{width:auto}
 table.calib tr.tier-row td{border-top:1px solid var(--hair)}
 table.calib tr.tier-row:first-of-type td{border-top:2px solid var(--hair)}
+
+.flags{border:1px solid #f3c98b;background:#fff7ea;border-radius:12px;padding:10px 12px;margin:0 0 12px;color:#5a3a0c}
+.flags b{font-size:13.5px}
+.flags ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px;font-size:13px;line-height:1.4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .flags{background:#3a2a12;border-color:#7a5420;color:#ffe2b8}}
+:root[data-theme="dark"] .flags{background:#3a2a12;border-color:#7a5420;color:#ffe2b8}

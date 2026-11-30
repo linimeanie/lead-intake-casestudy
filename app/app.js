@@ -1,5 +1,5 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=31';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=32';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js?v=2';
 import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=25';
@@ -8,7 +8,7 @@ import { renderLearnings } from './learn.js?v=15';
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v11';
 // Bump when the rules change, so results saved by an older version are dropped.
-const RULES = 'r3-absence-quota';
+const RULES = 'r4-flags';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';
@@ -173,7 +173,11 @@ function goStep(i) {
   $('flow-nextline').innerHTML = t.next ? `<b>Next</b> ${t.next}` : '';
   $('flow-why').innerHTML = [['Why', t.why], ['Uses', t.uses], ['Learn', t.learn], ['Out', c.parts.length ? c.parts.map(([l, v]) => `${l} ${n(v)}`).join(' · ') : '']]
     .filter(([, v]) => v).map(([k, v]) => `<div class="fact"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
-  $('flow-extra').innerHTML = t.extra || '';
+  // Flags for this week, at the steps where the week is planned.
+  const flags = (last?.summary?.flags || []).filter(f => !flowData.week || f.week === flowData.week);
+  const flagBox = (i === 5 || i === STEP_NAMES.length - 1) && flags.length
+    ? `<div class="flags"><b>⚑ Flags this week</b><ul>${flags.map(f => `<li class="${f.kind}">${esc(f.text)}</li>`).join('')}</ul></div>` : '';
+  $('flow-extra').innerHTML = flagBox + (t.extra || '');
   $('flow-back').disabled = i === 0;
   $('flow-next').disabled = i === STEP_NAMES.length - 1;
 }

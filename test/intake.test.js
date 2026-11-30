@@ -243,3 +243,11 @@ test('absence: the weekly quota is max/5 per working day, hot leads still all ge
   assert.equal(r.crm.filter(c => c.owner_rep_id === 'rep_02' && c.work_week === '2026-11-23').length, 10);
   assert.equal(r.summary.priority.hot, 133);
 });
+
+test('flags: absence and partner overflow are flagged for the week', () => {
+  const r = run({ eventsCsv: read('data/lead_events.csv'), teamCsv, model, now: new Date('2026-11-28T12:00:00Z') });
+  const w2 = r.summary.flags.filter(f => f.week === '2026-11-23');
+  assert.ok(w2.some(f => f.kind === 'capacity' && f.rep === 'rep_02' && /quota 10 instead of 25/.test(f.text)));
+  assert.ok(w2.some(f => f.kind === 'partner' && /61 partner leads for 30 places/.test(f.text)));
+  assert.match(r.report, /FLAGS/);
+});
