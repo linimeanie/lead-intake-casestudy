@@ -312,5 +312,7 @@ details.more[open]>summary{margin-bottom:14px}
 .calbar i{display:block;height:6px;border-radius:3px}
 .calbar i.pred,.cal-key.pred{background:var(--standard)}.calbar i.act,.cal-key.act{background:var(--accent)}
 .cal-key{display:inline-block;width:12px;height:6px;border-radius:3px;margin-right:5px;vertical-align:middle}
+table.calib th:not(:last-child),table.calib td:not(:last-child){width:1%;white-space:nowrap;padding-right:28px}
+table.calib th:last-child,table.calib td:last-child{width:auto}
 table.calib tr.tier-row td{border-top:1px solid var(--hair)}
 table.calib tr.tier-row:first-of-type td{border-top:2px solid var(--hair)}

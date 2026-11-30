@@ -241,7 +241,7 @@ export function renderLearnings(el, { history, spend, model, last, team }) {
         <li><b>Not used:</b> response speed (known only after routing), weekend, message length, ad spend (a cost, not lead quality).</li>
       </ul>
       ${cal ? `<h3>Calibration: does a predicted 30% win about 30% of the time?</h3>
-      <p class="muted small">Checked on the ${n(model.check.test_size)} newest past leads, with a model trained only on the older 70%. Leads are split into five equal groups by predicted win chance.</p>
+      <p class="muted small">Checked on the ${n(model.check.test_size)} newest past leads, with a model trained only on the older 70%. The fifths are five equal groups by predicted chance, a neutral test of the whole range. The tiers are our own cut-offs that routing uses: hot is the top 20% of leads (about the highest fifth), low the bottom 30%, medium the rest.</p>
       <div class="tbl plain"><table class="calib"><thead><tr><th>Leads, by predicted chance</th><th class="num">Leads</th><th class="num">Predicted</th><th class="num">Actual win rate</th><th>Predicted vs actual</th></tr></thead><tbody>
         ${cal.quintiles.map((q, i) => `<tr><td>${['Lowest fifth', 'Second fifth', 'Middle fifth', 'Fourth fifth', 'Highest fifth'][i]}</td><td class="num">${n(q.n)}</td><td class="num">${pct(q.predicted, 1)}</td><td class="num">${pct(q.actual, 1)}</td>
           <td><span class="calbar"><i class="pred" style="width:${(q.predicted / calMax * 100).toFixed(1)}%"></i><i class="act" style="width:${(q.actual / calMax * 100).toFixed(1)}%"></i></span></td></tr>`).join('')}
