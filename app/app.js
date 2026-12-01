@@ -1,5 +1,5 @@
 // Web app: the same core as the CLI (src/), run in the browser.
-import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=32';
+import { run, emptyState, CRM_COLUMNS, REJECTED_COLUMNS } from '../src/pipeline.js?v=33';
 import { parseCsv } from '../src/csv.js';
 import { parseTeam } from '../src/route.js?v=2';
 import { createFlow, buildFlow, STEP_NAMES, PHASES, stageCounts } from './flow.js?v=25';
@@ -8,7 +8,7 @@ import { renderLearnings } from './learn.js?v=15';
 const $ = id => document.getElementById(id);
 const KEY = 'planeco-intake-v11';
 // Bump when the rules change, so results saved by an older version are dropped.
-const RULES = 'r4-flags';
+const RULES = 'r5-queue';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const known = st => Object.values(st.leads).filter(l => !l.merged_into).length;
 const pct = v => Math.round(v * 100) + '%';

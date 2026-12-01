@@ -130,7 +130,9 @@ export function run({ eventsCsv, teamCsv, model, state = emptyState(), now = new
       }
       const r = route(carried, team, (id, when) => openCount(state, id, openDays === 'week' ? carried.created_at : (when || carried.created_at), openDays), model, openDays === 'week' ? r => weekCap(r, wk) : r => r.max);
       if (lead.carriedFrom) r.reason += `; carried over from the week of ${shortDate(lead.carriedFrom)} (partner quota full)`;
-      if (!partner && lead.tier === 'standard' && r.reason.startsWith('queue')) { ws(wk).noRoom++; notPursued.push([lead, `not pursued: medium score, no rep with room this week (${lead.score.toFixed(2)})`]); continue; }
+      // Medium leads are only dropped when the fitting reps are full; a lead no
+      // rep can take at all (language or service) goes to the queue (rule 5).
+      if (!partner && lead.tier === 'standard' && r.reason.startsWith('queue: all reps')) { ws(wk).noRoom++; notPursued.push([lead, `not pursued: medium score, no rep with room this week (${lead.score.toFixed(2)})`]); continue; }
       if (lead.tier === 'hot' && r.reason.startsWith('queue')) ws(wk).hotQueue++;
       crm.push({
         external_id: lead.external_id, created_at_utc: isoUtc(lead.created_at),

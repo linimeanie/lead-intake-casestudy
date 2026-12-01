@@ -251,3 +251,11 @@ test('flags: absence and partner overflow are flagged for the week', () => {
   assert.ok(w2.some(f => f.kind === 'partner' && /61 partner leads for 30 places/.test(f.text)));
   assert.match(r.report, /FLAGS/);
 });
+
+test('queue: a medium lead nobody can take (unknown service) goes to rep_06 as queue, not rejected', () => {
+  const out = go([ev({ event_id: 'q1', external_id: 'q1', service: 'unknown', project_stage: 'planning', phone: '+491511234567' })]);
+  const c = out.crm.find(r => r.external_id === 'q1');
+  assert.ok(c, JSON.stringify(out.rejected));
+  assert.equal(c.owner_rep_id, 'rep_06');
+  assert.match(c.assignment_reason, /^queue: no rep for/);
+});

@@ -72,7 +72,7 @@ The program is five steps. The web app and the CLI run the same code in `src/`.
 4. Times are in Lisbon. If an eligible rep is working now, they get it. Out of hours, every eligible rep who starts on the next working day (Mon–Fri) counts as equally soon, so a rep who starts at 08:00 does not get every night and weekend lead. `assigned_at_lisbon` is when that rep can start.
 5. Among the reps who can start first: hot → most senior; then lowest workload (used ÷ quota).
 
-Nobody eligible → rep_06 with reason `queue: …`. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
+Nobody eligible → rep_06 with reason `queue: …`. This applies to every lead nobody can take (no rep for the language or service), and to hot leads when every fitting rep is full. A medium lead whose fitting reps are full is the only exception: it is not pursued (`rejected.csv`, `not pursued: medium score, no rep with room this week`), because we chose to fill the week with the best leads instead of a growing queue. rep_06 is not in the normal pool, because she already gets all partner leads and the queue.
 
 ### 5 State (`src/pipeline.js`)
 `state.json` holds seen event ids, normalised email/phone of imported people, and owner + time of each lead. GDPR deletions keep only the id.
